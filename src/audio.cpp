@@ -195,29 +195,27 @@ struct Loopback {
     }
 };
 
-HRESULT run(Context& c, HANDLE changed) {
+HRESULT run(Ring* ring, HANDLE changed) {
     ComPtr<IMMDeviceEnumerator> devices;
     TRY(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&devices)));
     AacEncoder enc;
-    TRY(enc.open(c.ring));
+    TRY(enc.open(ring));
     DeviceWatcher watcher(changed);
     devices->RegisterEndpointNotificationCallback(&watcher);
 
     Loopback loop;
     int64_t last = now100(), retry = 0;
     enc.set_position(last);
-    HANDLE h[2] = {c.stop, changed};
     HRESULT hr = S_OK;
     while (SUCCEEDED(hr)) {
-        DWORD w = WaitForMultipleObjects(2, h, FALSE, kPoll);
-        if (w == WAIT_OBJECT_0) break;
+        bool other = WaitForSingleObject(changed, kPoll) == WAIT_OBJECT_0;
         int64_t now = now100();
         if (now - last > 3 * kSecond) {  // el equipo estuvo suspendido
-            c.ring->clear();
+            ring->clear();
             enc.set_position(now);
         }
         last = now;
-        if (w == WAIT_OBJECT_0 + 1) {
+        if (other) {
             loop.close();
             retry = 0;
         }
@@ -237,15 +235,12 @@ HRESULT run(Context& c, HANDLE changed) {
 
 }  // namespace
 
-DWORD WINAPI audio_thread(void* context) {
-    Context& c = *(Context*)context;
+DWORD WINAPI audio_thread(void* ring) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     MFStartup(MF_VERSION, MFSTARTUP_LITE);
     HANDLE changed = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    do run(c, changed);
-    while (WaitForSingleObject(c.stop, 5000) == WAIT_TIMEOUT);
-    CloseHandle(changed);
-    MFShutdown();
-    CoUninitialize();
-    return 0;
+    for (;;) {
+        run((Ring*)ring, changed);
+        Sleep(5000);
+    }
 }

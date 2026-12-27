@@ -40,8 +40,7 @@ struct FileOutput : Output {
 Ring g_ring;
 Context g_ctx = {};
 HWND g_window;
-HANDLE g_video, g_audio;
-HANDLE g_video_stop, g_stop;
+HANDLE g_video, g_video_stop;
 UINT g_taskbar_created;
 wchar_t g_ini[MAX_PATH], g_folder[MAX_PATH];
 
@@ -595,13 +594,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     g_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
     g_window = CreateWindowExW(WS_EX_TOOLWINDOW, kClass, kName, WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
 
-    g_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_video_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_ctx.ring = &g_ring;
     g_ctx.window = g_window;
     g_ctx.stop = g_video_stop;
-    static Context audio = g_ctx;
-    audio.stop = g_stop;
 
     register_key();
     update_tray(NIM_ADD);
@@ -611,7 +607,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
     apply_duration();
     start_video();
-    g_audio = CreateThread(nullptr, 0, audio_thread, &audio, 0, nullptr);
+    CloseHandle(CreateThread(nullptr, 0, audio_thread, &g_ring, 0, nullptr));
 
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) DispatchMessageW(&m);
@@ -620,8 +616,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     Shell_NotifyIconW(NIM_DELETE, &d);
     if (g_saver) WaitForSingleObject(g_saver, INFINITE);
     if (g_waiting) save_thread(g_waiting);
-    SetEvent(g_stop);
-    stop_video();
-    WaitForSingleObject(g_audio, 5000);
-    ExitProcess(0);
+    // Los clips ya están en disco y Windows libera lo demás de una vez. Desmontar
+    // la grabación aquí solo daría ocasión a que fallara el controlador gráfico.
+    TerminateProcess(GetCurrentProcess(), 0);
+    return 0;
 }

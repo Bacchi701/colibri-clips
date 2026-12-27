@@ -27,7 +27,9 @@ jobs:
           cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
       - name: Arrancar
         shell: powershell
-        run: tests/smoke.ps1 build/Colibri.exe -SinGpu
+        run: |
+          tests/smoke.ps1 build/Colibri.exe -SinGpu
+          tests/cierre.ps1 build/Colibri.exe
       - uses: actions/upload-artifact@v7
         with:
           name: Colibri

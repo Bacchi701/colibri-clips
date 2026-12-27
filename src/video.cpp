@@ -158,6 +158,10 @@ public:
 
 private:
     void close() {
+        // Los codificadores asíncronos rematan cada fotograma en hilos propios y
+        // no avisan al acabar. El de NVIDIA hace caer el programa si se suelta
+        // antes, así que se le da tiempo de sobra: esto ocurre muy rara vez.
+        if (events_) Sleep(500);
         events_.Reset();
         api_.Reset();
         mft_.Reset();

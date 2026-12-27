@@ -23,7 +23,6 @@ struct Context {
     Ring* ring;
     HWND window;
     HANDLE stop;
-    // Vídeo
     wchar_t monitor[32];  // vacío: monitor principal
     int max_height;
     int fps;
@@ -31,4 +30,4 @@ struct Context {
 };
 
 DWORD WINAPI video_thread(void* context);
-DWORD WINAPI audio_thread(void* context);
+DWORD WINAPI audio_thread(void* ring);  // no termina: acaba con el programa
