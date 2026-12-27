@@ -1,4 +1,4 @@
-# Abre Colibrí, deja que grabe, pulsa la tecla y comprueba que aparece el clip.
+﻿# Abre Colibrí, deja que grabe, pulsa la tecla y comprueba que aparece el clip.
 param([string]$Exe, [int]$Seconds = 10)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
