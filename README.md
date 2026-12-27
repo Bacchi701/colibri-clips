@@ -22,6 +22,17 @@ El programa no está firmado, así que Windows puede mostrar un aviso la primera
 - **Guardar es copiar.** El búfer ya tiene el formato del MP4, así que no se vuelve a codificar nada, y se hace con prioridad mínima de CPU y disco.
 - **No se inyecta en los juegos.** Usa la captura de pantalla de Windows y un atajo de teclado normal.
 
+Medido en un i5-9400F con GTX 1650, grabando a 1080p60 una pantalla en movimiento:
+
+| | Consumo |
+|---|---|
+| CPU | 0,5 a 1,1 % del total |
+| GPU, motor 3D (el de los juegos) | 0,5 a 2,8 % |
+| GPU, motor de vídeo | 9 a 18 % |
+| RAM | unos 135 MB fijos con 2 y 5 minutos; entre 130 y 230 MB con duraciones más cortas |
+
+La mayor parte de esa RAM es del controlador gráfico.
+
 ## Privacidad
 
 Colibrí no se conecta a internet. Lo que graba se queda en la memoria o en `%LOCALAPPDATA%\Colibri\buffer.tmp`, que Windows borra al cerrar el programa, y solo se conserva si pulsas la tecla.
