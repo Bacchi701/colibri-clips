@@ -126,7 +126,9 @@ public:
     HRESULT submit(IMFMediaBuffer* buffer, int64_t pts, int64_t duration, bool key, Sleeper& sleeper) {
         if (events_) {
             TRY(pump());
-            for (int i = 0; !need_ && i < 10; i++) {
+            // Con la CPU saturada el codificador tarda en pedir datos: mejor
+            // esperar que perder el fotograma.
+            for (int i = 0; !need_ && i < 50; i++) {
                 if (!sleeper.until(now100() + 10000)) return S_FALSE;
                 TRY(pump());
             }
@@ -699,7 +701,7 @@ HRESULT session(Context& c, bool& running) {
     Sleeper sleeper(c.stop);
 
     const int64_t period = kSecond / fps, slack = period / 3;
-    int64_t due = 0, last_pts = 0, last_key = 0, since = 0;
+    int64_t due = 0, last_pts = 0, last_key = 0, since = 0, retry = 0;
     int last = -1;
     bool held = false, fresh = false;
     ComPtr<IDXGIOutputDuplication> dup;
@@ -726,9 +728,11 @@ HRESULT session(Context& c, bool& running) {
             if (FAILED(hr)) {  // pantalla bloqueada, UAC o cambio de resolución en curso
                 TRY(output->GetDesc(&od));
                 if (!od.AttachedToDesktop) return DXGI_ERROR_NOT_FOUND;
-                due = now100() + kSecond / 2;
+                retry = std::clamp(retry * 2, kSecond / 40, kSecond);
+                due = now100() + retry;
                 continue;
             }
+            retry = 0;
             held = false;
             fresh = true;
             since = now100();

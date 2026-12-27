@@ -599,6 +599,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     g_qpf = f.QuadPart;
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     if (!load_settings()) return 1;
+    // Los hilos del codificador son del sistema y con la CPU al 100 % se quedarían
+    // sin turno. Colibrí usa menos del 1 %, así que ir primero no frena a nadie.
+    SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
     // Si falta RAM, Windows recorta antes la nuestra que la del juego.
     MEMORY_PRIORITY_INFORMATION mp = {MEMORY_PRIORITY_BELOW_NORMAL};
     SetProcessInformation(GetCurrentProcess(), ProcessMemoryPriority, &mp, sizeof mp);
