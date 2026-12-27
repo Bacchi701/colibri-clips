@@ -1,11 +1,12 @@
 ﻿# Abre Colibrí, deja que grabe, pulsa la tecla y comprueba que aparece el clip.
-param([string]$Exe, [int]$Seconds = 10)
+# Con -SinGpu (servidores de CI, sin tarjeta gráfica) solo comprueba que no se cierra.
+param([string]$Exe, [int]$Seconds = 10, [switch]$SinGpu)
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
 Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);'
 
 $data = Join-Path $env:LOCALAPPDATA 'Colibri'
-New-Item -ItemType Directory -Force $data, smoke | Out-Null
+New-Item -ItemType Directory -Force $data | Out-Null
 "[Colibri]`r`nSegundos=$Seconds`r`n" | Set-Content -Encoding Unicode (Join-Path $data 'colibri.ini')
 $clips = Join-Path ([Environment]::GetFolderPath('MyVideos')) 'clips Colibri'
 
@@ -27,15 +28,10 @@ while ($sw.Elapsed.TotalSeconds -lt $Seconds + 10) {
         $pressed = $true
     }
 }
-if ($env:CI) {  # nunca se captura la pantalla de un equipo personal
-    $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
-    $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-    [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-    $bmp.Save((Join-Path (Resolve-Path smoke) 'pantalla.png'))
-}
 $form.Close()
 if ($p.HasExited) { throw "Colibrí se cerró con código $($p.ExitCode)" }
 Stop-Process $p
 $clip = Get-ChildItem "$clips\*.mp4" -ErrorAction SilentlyContinue
+if (-not $clip -and $SinGpu) { 'Arranca y se mantiene estable; sin GPU no hay clip que comprobar'; exit }
 if (-not $clip) { throw 'No se guardó ningún clip' }
-$clip | ForEach-Object { "{0}: {1:N0} KB" -f $_.Name, ($_.Length / 1KB); Copy-Item $_ smoke }
+$clip | ForEach-Object { "{0}: {1:N0} KB" -f $_.Name, ($_.Length / 1KB) }

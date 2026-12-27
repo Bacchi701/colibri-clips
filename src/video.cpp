@@ -651,9 +651,10 @@ HRESULT session(Context& c, bool& running) {
 
     ComPtr<ID3D11Device> dev;
     ComPtr<ID3D11DeviceContext> ctx;
-    TRY(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
-                          D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
-                          D3D11_SDK_VERSION, &dev, nullptr, &ctx));
+    if (FAILED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
+                                 D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+                                 D3D11_SDK_VERSION, &dev, nullptr, &ctx)))
+        return MF_E_UNSUPPORTED_D3D_TYPE;  // sin controlador gráfico real
     ComPtr<ID3D11Multithread> mt;
     if (SUCCEEDED(ctx.As(&mt))) mt->SetMultithreadProtected(TRUE);
     // El trabajo es mínimo, pero debe salir a tiempo con la GPU al 100 %.

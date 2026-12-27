@@ -25,40 +25,23 @@ jobs:
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
           cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
-      - name: Grabar y guardar un clip de verdad
+      - name: Arrancar
         shell: powershell
-        run: tests/smoke.ps1 build/Colibri.exe
+        run: tests/smoke.ps1 build/Colibri.exe -SinGpu
       - uses: actions/upload-artifact@v7
-        if: always()
         with:
           name: Colibri
-          path: |
-            build/Colibri.exe
-            smoke/
-
-  clip:
-    needs: windows
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v7
-        with: { name: Colibri }
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-      - name: Comprobar que el clip se reproduce entero
-        run: |
-          for f in smoke/*.mp4; do
-            ffprobe -v error -show_entries stream=codec_name,profile,width,height,duration,nb_frames,color_space -of default=nw=1 "$f"
-            e=$(ffmpeg -v warning -xerror -i "$f" -f null - 2>&1); echo "$e"; test -z "$e"
-          done
+          path: build/Colibri.exe
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [core, windows, clip]
+    needs: [core, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v7
         with: { name: Colibri }
-      - run: gh release create "$GITHUB_REF_NAME" build/Colibri.exe --repo "$GITHUB_REPOSITORY" --title "Colibrí $GITHUB_REF_NAME" --generate-notes
+      - run: gh release create "$GITHUB_REF_NAME" Colibri.exe --repo "$GITHUB_REPOSITORY" --title "Colibrí $GITHUB_REF_NAME" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

@@ -62,4 +62,4 @@ También compila desde Linux con MinGW-w64: añade `-DCMAKE_SYSTEM_NAME=Windows 
 | `src/ring.cpp` | Búfer con los últimos segundos |
 | `src/mp4.cpp` | Escritura del MP4 |
 
-`tests/run.sh` prueba el búfer y el MP4 en Linux. `tests/smoke.ps1` graba y guarda un clip real en Windows. Ambas se ejecutan en cada cambio.
+`tests/run.sh` prueba el búfer y el MP4 en Linux. `tests/smoke.ps1` graba y guarda un clip real en Windows; en GitHub, donde no hay tarjeta gráfica, solo comprueba que el programa arranca. Ambas se ejecutan en cada cambio.
