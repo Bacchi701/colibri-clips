@@ -18,7 +18,9 @@ El programa no está firmado, así que Windows puede mostrar un aviso la primera
 
 - **La GPU hace el trabajo.** La imagen se captura, se escala y se comprime sin pasar por la CPU, con el codificador de vídeo que ya traen las tarjetas NVIDIA, AMD e Intel. Ese chip es independiente del que dibuja los juegos.
 - **Pantalla quieta, trabajo casi nulo.** Solo se procesa lo que cambia. Con la imagen parada baja a un fotograma por segundo.
-- **La duración no afecta al rendimiento.** Grabar cuesta lo mismo con 10 segundos que con 5 minutos. Hasta 1 minuto el vídeo ya comprimido se guarda en RAM (unos 140 MB como mucho). Con 2 y 5 minutos va a un archivo temporal en disco y la RAM no crece: se escriben unos 2 MB por segundo.
+- **La duración no afecta al rendimiento.** Grabar cuesta lo mismo con 10 segundos que con 5 minutos: solo cambia cuánta RAM ocupa el vídeo, ya comprimido.
+- **No desgasta el disco.** Mientras espera no escribe nada. Solo se guarda el clip que pides.
+- **Calidad justa.** Con la pantalla tranquila no se gastan datos en afinar una imagen que ya se ve bien, y el vídeo ocupa varias veces menos.
 - **Guardar es copiar.** El búfer ya tiene el formato del MP4, así que no se vuelve a codificar nada, y se hace con prioridad mínima de CPU y disco.
 - **No se inyecta en los juegos.** Usa la captura de pantalla de Windows y un atajo de teclado normal.
 
@@ -27,15 +29,17 @@ Medido en un i5-9400F con GTX 1650, grabando a 1080p60 una pantalla en movimient
 | | Consumo |
 |---|---|
 | CPU | 0,5 a 1,1 % del total |
-| GPU, motor 3D (el de los juegos) | 0,5 a 2,8 % |
-| GPU, motor de vídeo | 9 a 18 % |
-| RAM | unos 135 MB fijos con 2 y 5 minutos; entre 130 y 230 MB con duraciones más cortas |
+| GPU, motor 3D (el de los juegos) | 0,5 a 5 % |
+| GPU, motor de vídeo | 9 a 27 % |
+| RAM, la que muestra el Administrador de tareas | de 10 a 35 MB en el escritorio con clips de 30 segundos; hasta unos 75 MB en un juego con mucho movimiento |
 
-La mayor parte de esa RAM es del controlador gráfico.
+Los porcentajes altos de la GPU salen en el escritorio, donde la gráfica va a una fracción de su velocidad.
+
+Con clips más largos la RAM crece en proporción: en un juego con mucho movimiento son unos 2 MB por segundo, así que 5 minutos ocupan unos 600 MB como mucho. Nunca usa más de la cuarta parte de la RAM del equipo.
 
 ## Privacidad
 
-Colibrí no se conecta a internet. Lo que graba se queda en la memoria o en `%LOCALAPPDATA%\Colibri\buffer.tmp`, que Windows borra al cerrar el programa, y solo se conserva si pulsas la tecla.
+Colibrí no se conecta a internet. Lo que graba se queda en la RAM y solo se conserva si pulsas la tecla.
 
 ## Límites
 
@@ -52,7 +56,7 @@ En `%LOCALAPPDATA%\Colibri\colibri.ini`, con el programa cerrado:
 |---|---|---|
 | `AlturaMaxima` | 1080 | Resolución máxima del clip (480 a 2160) |
 | `FPS` | 60 | Fotogramas por segundo (15 a 120) |
-| `Mbps` | 0 | Calidad; 0 la calcula sola (unos 16 a 1080p60) |
+| `Mbps` | 0 | Datos por segundo; 0 usa los justos (16 como mucho de media a 1080p60). Con un valor fijo los gasta siempre |
 
 ## Compilar
 
@@ -73,4 +77,4 @@ También compila desde Linux con MinGW-w64: añade `-DCMAKE_SYSTEM_NAME=Windows 
 | `src/ring.cpp` | Búfer con los últimos segundos |
 | `src/mp4.cpp` | Escritura del MP4 |
 
-`tests/run.sh` prueba el búfer y el MP4 en Linux. `tests/smoke.ps1` graba y guarda un clip real en Windows; en GitHub, donde no hay tarjeta gráfica, solo comprueba que el programa arranca. Ambas se ejecutan en cada cambio.
+`tests/run.sh` prueba el búfer y el MP4 en Linux. `tests/smoke.ps1` graba y guarda un clip real en Windows; en GitHub, donde no hay tarjeta gráfica, solo comprueba que el programa arranca. `tests/cierre.ps1` lo abre y lo cierra varias veces. Las tres se ejecutan en cada cambio.
