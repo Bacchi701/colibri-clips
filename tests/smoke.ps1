@@ -27,10 +27,13 @@ while ($sw.Elapsed.TotalSeconds -lt $Seconds + 10) {
         $pressed = $true
     }
 }
-$b = [System.Windows.Forms.SystemInformation]::VirtualScreen
-$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-[System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-$bmp.Save((Join-Path (Resolve-Path smoke) 'pantalla.png'))
+if ($env:CI) {  # nunca se captura la pantalla de un equipo personal
+    $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+    [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+    $bmp.Save((Join-Path (Resolve-Path smoke) 'pantalla.png'))
+}
+$form.Close()
 if ($p.HasExited) { throw "Colibrí se cerró con código $($p.ExitCode)" }
 Stop-Process $p
 $clip = Get-ChildItem "$clips\*.mp4" -ErrorAction SilentlyContinue
