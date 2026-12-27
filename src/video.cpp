@@ -5,6 +5,7 @@
 // AMF o Quick Sync, a través de Media Foundation) la comprime. A la CPU solo
 // llega el resultado, unos pocos KB por fotograma.
 #include "app.h"
+#include "cursor_shader.h"
 #include "h264.h"
 
 #include <codecapi.h>
@@ -16,16 +17,13 @@
 #include <mftransform.h>
 #include <wrl/client.h>
 
-#ifdef __MINGW32__  // solo para comprobar que compila desde Linux
+#ifdef __MINGW32__  // declaraciones que faltan en MinGW
 STDAPI MFTEnum2(GUID, UINT32, const MFT_REGISTER_TYPE_INFO*, const MFT_REGISTER_TYPE_INFO*,
                 IMFAttributes*, IMFActivate***, UINT32*);
 static const GUID MFT_ENUM_ADAPTER_LUID = {0x1d39518c, 0xe220, 0x4da8, {0xa0, 0x7f, 0xba, 0x17, 0x25, 0x52, 0xd6, 0xb1}};
 __CRT_UUID_DECL(ICodecAPI, 0x901db4c7, 0x31ce, 0x41a2, 0x85, 0xdc, 0x8f, 0xa0, 0xbf, 0x41, 0xb8, 0xda)
-static const BYTE kCursor_vs[1] = {}, kCursor_ps[1] = {};
 #else
 #include <strmif.h>
-#include "cursor_ps.h"  // generados por CMake a partir de cursor.hlsl
-#include "cursor_vs.h"
 #endif
 
 using Microsoft::WRL::ComPtr;

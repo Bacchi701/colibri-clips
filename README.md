@@ -52,6 +52,8 @@ cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
+También compila desde Linux con MinGW-w64: añade `-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++ -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres`.
+
 | Archivo | Qué hace |
 |---|---|
 | `src/main.cpp` | Icono, tecla, ajustes y guardado |

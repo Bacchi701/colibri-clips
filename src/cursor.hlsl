@@ -1,5 +1,5 @@
 // Dibuja el puntero del ratón sobre la imagen capturada.
-// CMake lo compila con fxc.
+// Ya compilado en cursor_shader.h (vs_4_0 y ps_4_0, con d3dcompiler_47).
 void vs(float4 v : V, out float4 pos : SV_Position, out float2 uv : TEXCOORD0)
 {
     pos = float4(v.xy, 0, 1);
