@@ -10,19 +10,17 @@ for san in address thread; do
 done
 wait
 
-check() {  # modo sanitizador
-  "$t/t-$2" "$t/v.h264" "$t/a.aac" "$t/$1-$2.mp4" 15 "$1" || return 1
-  for f in "$t/$1-$2.mp4" "$t/$1-$2.mp4.mitad.mp4"; do
+check() {  # sanitizador
+  "$t/t-$1" "$t/v.h264" "$t/a.aac" "$t/$1.mp4" 15 || return 1
+  for f in "$t/$1.mp4" "$t/$1.mp4.mitad.mp4"; do
     ffprobe -v error -show_entries stream=codec_name,duration,nb_frames,start_time -of csv "$f" || return 1
     e=$(ffmpeg -v warning -xerror -i "$f" -f null - 2>&1) || return 1
     [ -z "$e" ] || { echo "$e"; return 1; }
   done
 }
 pids=
-for modo in ram disco; do
-  for san in address thread; do
-    { check $modo $san > "$t/$modo-$san.log" 2>&1; } & pids="$pids $!"
-  done
+for san in address thread; do
+  { check $san > "$t/$san.log" 2>&1; } & pids="$pids $!"
 done
 fail=0
 for p in $pids; do wait "$p" || fail=1; done

@@ -168,7 +168,7 @@ void moov(Buf& b, const Clip& c, uint32_t w, uint32_t h, uint32_t base) {
 
 }  // namespace
 
-bool write_mp4(Ring& ring, const Clip& c, Output& out) {
+bool write_mp4(const Clip& c, Output& out) {
     const uint32_t w = c.width, h = c.height;
     if (c.video.empty() || c.sps.size() < 4) return false;
     uint64_t data = c.hi - c.lo;
@@ -186,18 +186,13 @@ bool write_mp4(Ring& ring, const Clip& c, Output& out) {
     b.tag("mdat");
     if (!out.write(b.v.data(), (uint32_t)b.v.size())) return false;
 
-    uint8_t* tmp = chunk_alloc();
-    if (!tmp) return false;
-    bool ok = true;
     uint64_t at = c.lo;
-    for (size_t i = 0; ok && i < c.parts.size(); i++) {
-        const uint8_t* p = ring.read(c, i, tmp);
+    for (const Chunk* chunk : c.chunks) {
         uint32_t from = (uint32_t)(at % kChunk);
         uint64_t left = c.hi - at;
         uint32_t k = left < kChunk - from ? (uint32_t)left : kChunk - from;
-        ok = p && out.write(p + from, k);
+        if (!out.write(chunk->mem + from, k)) return false;
         at += k;
     }
-    chunk_free(tmp);
-    return ok;
+    return true;
 }

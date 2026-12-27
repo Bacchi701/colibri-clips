@@ -6,4 +6,4 @@ struct Output {
     virtual bool write(const void* data, uint32_t size) = 0;
 };
 
-bool write_mp4(Ring& ring, const Clip& clip, Output& out);
+bool write_mp4(const Clip& clip, Output& out);

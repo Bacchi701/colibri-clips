@@ -13,11 +13,11 @@ constexpr wchar_t kName[] = L"Colibrí";
 constexpr wchar_t kClass[] = L"ColibriClips";
 constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr UINT WM_APP_TRAY = WM_APP + 2, WM_APP_SAVED = WM_APP + 3, WM_APP_AGAIN = WM_APP + 4;
-constexpr UINT_PTR kSaveTimer = 1;
+constexpr UINT_PTR kSaveTimer = 1, kTrimTimer = 2;
 // Tras pulsar la tecla se espera un instante a que llegue el último audio.
 constexpr UINT kSaveDelay = 400;
-constexpr int64_t kMargin = 8 * kSecond;
-constexpr int kMaxMemorySeconds = 60;  // a partir de aquí el búfer va a disco
+constexpr int64_t kMargin = 2 * kSecond;  // lo que puede retrasarse la foto del búfer
+constexpr UINT kTrimDelay = 10000;
 
 const int kDurations[] = {10, 15, 30, 45, 60, 120, 300};
 const wchar_t* const kDurationNames[] = {L"10 segundos", L"15 segundos", L"30 segundos", L"45 segundos",
@@ -25,43 +25,7 @@ const wchar_t* const kDurationNames[] = {L"10 segundos", L"15 segundos", L"30 se
 
 enum : UINT { kCmdDuration = 100, kCmdMonitor = 200, kCmdKey = 300, kCmdFolder, kCmdAutostart, kCmdExit };
 
-// ------------------------------------------------------------ Búfer en disco
-
-class DiskStore : public Store {
-public:
-    void init(const wchar_t* path) { lstrcpynW(path_, path, MAX_PATH); }
-    bool write(uint32_t slot, const void* data) override {
-        if (file_ == INVALID_HANDLE_VALUE) {
-            // Se borra solo al cerrarse el programa, aunque termine mal.
-            file_ = CreateFileW(path_, GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
-                                FILE_ATTRIBUTE_TEMPORARY | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED |
-                                    FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_NO_BUFFERING,
-                                nullptr);
-            if (file_ == INVALID_HANDLE_VALUE) return false;
-            FILE_IO_PRIORITY_HINT_INFO hint = {IoPriorityHintLow};
-            SetFileInformationByHandle(file_, FileIoPriorityHintInfo, &hint, sizeof hint);
-        }
-        OVERLAPPED o = at(slot);
-        DWORD n = 0;
-        return WriteFile(file_, data, kChunk, &n, &o) && n == kChunk;
-    }
-    bool read(uint32_t slot, void* data) override {
-        OVERLAPPED o = at(slot);
-        DWORD n = 0;
-        return ReadFile(file_, data, kChunk, &n, &o) && n == kChunk;
-    }
-
-private:
-    static OVERLAPPED at(uint32_t slot) {
-        uint64_t pos = (uint64_t)slot * kChunk;
-        OVERLAPPED o = {};
-        o.Offset = (DWORD)pos;
-        o.OffsetHigh = (DWORD)(pos >> 32);
-        return o;
-    }
-    wchar_t path_[MAX_PATH] = {};
-    HANDLE file_ = INVALID_HANDLE_VALUE;
-};
+// ------------------------------------------------------------------- Archivo
 
 struct FileOutput : Output {
     HANDLE file = INVALID_HANDLE_VALUE;
@@ -73,11 +37,10 @@ struct FileOutput : Output {
 
 // -------------------------------------------------------------------- Estado
 
-DiskStore g_store;
-Ring g_ring(&g_store);
+Ring g_ring;
 Context g_ctx = {};
 HWND g_window;
-HANDLE g_video, g_audio, g_spill, g_spill_wake;
+HANDLE g_video, g_audio;
 HANDLE g_video_stop, g_stop;
 UINT g_taskbar_created;
 wchar_t g_ini[MAX_PATH], g_folder[MAX_PATH];
@@ -88,7 +51,8 @@ bool g_hotkey_ok;
 WPARAM g_status = kRecording;
 
 HANDLE g_saver;
-int64_t g_save_at, g_save_next;  // instante en que se pulsó la tecla
+Clip* g_waiting;    // siguiente clip, si se pide otro mientras se guarda uno
+int64_t g_save_at;  // instante en que se pulsó la tecla
 
 int64_t g_qpf;
 
@@ -111,13 +75,14 @@ bool known_folder(REFKNOWNFOLDERID id, wchar_t* out) {
 }
 
 bool load_settings() {
-    wchar_t data[MAX_PATH], path[MAX_PATH];
+    wchar_t data[MAX_PATH], old[MAX_PATH];
     if (!known_folder(FOLDERID_LocalAppData, data) || !known_folder(FOLDERID_Videos, g_folder)) return false;
     lstrcatW(data, L"\\Colibri");
     CreateDirectoryW(data, nullptr);
     wsprintfW(g_ini, L"%s\\colibri.ini", data);
-    wsprintfW(path, L"%s\\buffer.tmp", data);
-    g_store.init(path);
+    // La versión 1.0 usaba este archivo, y un apagón pudo dejarlo sin borrar.
+    wsprintfW(old, L"%s\\buffer.tmp", data);
+    DeleteFileW(old);
     lstrcatW(g_folder, L"\\clips Colibri");
 
     int s = read_int(L"Segundos", 30);
@@ -328,20 +293,19 @@ void notify_key(const wchar_t* format) {
 // ------------------------------------------------------------ Hilos de captura
 
 void apply_duration() {
-    bool disk = g_seconds > kMaxMemorySeconds;
-    g_ring.set_limit(g_seconds * kSecond + kMargin, disk);
-    if (disk) SetEvent(g_spill_wake);
+    MEMORYSTATUSEX m = {sizeof m};
+    GlobalMemoryStatusEx(&m);
+    // Nunca más de la cuarta parte de la RAM del equipo.
+    g_ring.set_limit(g_seconds * kSecond + kMargin, (uint32_t)(m.ullTotalPhys / 4 / kChunk));
 }
 
-DWORD WINAPI spill_thread(void*) {
-    HANDLE h[2] = {g_stop, g_spill_wake};
-    bool active = false;
-    // Con duraciones cortas este hilo no despierta nunca.
-    while (WaitForMultipleObjects(2, h, FALSE, active ? 1000 : INFINITE) != WAIT_OBJECT_0) {
-        active = g_seconds > kMaxMemorySeconds;
-        while (g_ring.spill_one()) {}
-    }
-    return 0;
+// El controlador gráfico usa bastante memoria solo para arrancar. Se devuelve
+// una vez y lo que siga haciendo falta vuelve solo. El vídeo no se toca, para
+// que Windows no lo mande al archivo de paginación.
+void trim() {
+    MEMORY_BASIC_INFORMATION r;
+    for (BYTE* p = nullptr; VirtualQuery(p, &r, sizeof r); p = (BYTE*)r.BaseAddress + r.RegionSize)
+        if (r.State == MEM_COMMIT && r.RegionSize != kChunk) VirtualUnlock(r.BaseAddress, r.RegionSize);
 }
 
 void start_video() {
@@ -368,9 +332,11 @@ bool save(Clip& clip) {
     FileOutput out;
     out.file = CreateFileW(part, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (out.file == INVALID_HANDLE_VALUE) return false;
-    bool ok = write_mp4(g_ring, clip, out);
+    bool ok = write_mp4(clip, out);
     ok = CloseHandle(out.file) && ok;
     wsprintfW(path, L"%s.mp4", stem);
+    for (int i = 2; GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES; i++)  // dos clips en el mismo segundo
+        wsprintfW(path, L"%s (%d).mp4", stem, i);
     ok = ok && MoveFileW(part, path);
     if (!ok) DeleteFileW(part);
     return ok;
@@ -388,28 +354,33 @@ DWORD WINAPI save_thread(void* p) {
     return 0;
 }
 
+void discard(Clip* clip) {
+    g_ring.release(*clip);
+    delete clip;
+}
+
+void start_saver(Clip* clip) {
+    g_saver = CreateThread(nullptr, 0, save_thread, clip, 0, nullptr);
+    if (!g_saver) save_thread(clip);
+}
+
 void request_save(int64_t at) {
-    if (g_saver || g_save_at) {
-        g_save_next = at;  // se guardará al terminar el actual
-        return;
-    }
     g_save_at = at;
-    int64_t left = at / 10000 + kSaveDelay - now100() / 10000;
-    SetTimer(g_window, kSaveTimer, left > 0 ? (UINT)left : 1, nullptr);
+    SetTimer(g_window, kSaveTimer, kSaveDelay, nullptr);
 }
 
 void start_save() {
     Clip* clip = new Clip;
-    int64_t at = g_save_at;
-    g_save_at = 0;
-    if (g_ring.snapshot(at - g_seconds * kSecond, at, *clip)) {
-        g_saver = CreateThread(nullptr, 0, save_thread, clip, 0, nullptr);
-        if (g_saver) return;
-        g_ring.release(*clip);
+    if (!g_ring.snapshot(g_save_at - g_seconds * kSecond, g_save_at, *clip)) {
+        delete clip;
+        MessageBeep(MB_ICONERROR);
+        notify(L"Todavía no hay nada grabado. Espera unos segundos y vuelve a intentarlo.", NIIF_WARNING);
+    } else if (!g_saver) {
+        start_saver(clip);
+    } else {  // se guarda al terminar el actual
+        if (g_waiting) discard(g_waiting);
+        g_waiting = clip;
     }
-    delete clip;
-    MessageBeep(MB_ICONERROR);
-    notify(L"Todavía no hay nada grabado. Espera unos segundos y vuelve a intentarlo.", NIIF_WARNING);
 }
 
 // ----------------------------------------------------------------------- Menú
@@ -511,6 +482,7 @@ void on_status(WPARAM status, LPARAM error) {
     bool changed = status != g_status;
     g_status = status;
     update_tray(NIM_MODIFY);
+    if (status == kRecording || status == kSoftware) SetTimer(g_window, kTrimTimer, kTrimDelay, nullptr);
     if (!changed) return;
     wchar_t text[256];
     if (status == kSoftware) {
@@ -541,6 +513,9 @@ LRESULT CALLBACK window_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kSaveTimer) {
             KillTimer(w, kSaveTimer);
             start_save();
+        } else if (wp == kTrimTimer) {
+            KillTimer(w, kTrimTimer);
+            trim();
         }
         return 0;
     case WM_APP_SAVED:
@@ -553,10 +528,9 @@ LRESULT CALLBACK window_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             MessageBeep(MB_ICONERROR);
             notify(L"No se pudo guardar el clip. Comprueba que haya espacio libre en el disco.", NIIF_ERROR);
         }
-        if (g_save_next) {
-            int64_t at = g_save_next;
-            g_save_next = 0;
-            request_save(at);
+        if (Clip* next = g_waiting) {
+            g_waiting = nullptr;
+            start_saver(next);
         }
         return 0;
     case WM_APP_STATUS:
@@ -623,7 +597,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
     g_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_video_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    g_spill_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     g_ctx.ring = &g_ring;
     g_ctx.window = g_window;
     g_ctx.stop = g_video_stop;
@@ -636,7 +609,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     else if (!read_int(L"Presentado", 0)) notify_key(L"Listo. Pulsa %s cuando quieras guardar los últimos %s.");
     write_int(L"Presentado", 1);
 
-    g_spill = CreateThread(nullptr, 0, spill_thread, nullptr, 0, nullptr);
     apply_duration();
     start_video();
     g_audio = CreateThread(nullptr, 0, audio_thread, &audio, 0, nullptr);
@@ -647,9 +619,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     NOTIFYICONDATAW d = tray_data();
     Shell_NotifyIconW(NIM_DELETE, &d);
     if (g_saver) WaitForSingleObject(g_saver, INFINITE);
+    if (g_waiting) save_thread(g_waiting);
     SetEvent(g_stop);
     stop_video();
-    HANDLE rest[2] = {g_audio, g_spill};
-    WaitForMultipleObjects(2, rest, TRUE, 5000);
+    WaitForSingleObject(g_audio, 5000);
     ExitProcess(0);
 }
