@@ -42,6 +42,6 @@ jobs:
     steps:
       - uses: actions/download-artifact@v7
         with: { name: Colibri }
-      - run: gh release create "$GITHUB_REF_NAME" Colibri.exe --repo "$GITHUB_REPOSITORY" --title "Colibrí $GITHUB_REF_NAME" --generate-notes
+      - run: gh release create "$GITHUB_REF_NAME" Colibri.exe --repo "$GITHUB_REPOSITORY" --title "Colibrí $GITHUB_REF_NAME" --generate-notes ${{ contains(github.ref_name, '-') && '--prerelease' || '' }}
         env:
           GH_TOKEN: ${{ github.token }}
