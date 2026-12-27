@@ -1,0 +1,31 @@
+#include <winver.h>
+#include "../src/resource.h"
+
+#pragma code_page(65001)
+
+IDI_APP ICON "app.ico"
+#ifdef __MINGW32__
+1 24 "app.manifest"
+#endif
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "0C0A04B0"
+        BEGIN
+            VALUE "FileDescription", L"Colibrí: clips de pantalla"
+            VALUE "ProductName", L"Colibrí"
+            VALUE "FileVersion", "1.0.0"
+            VALUE "ProductVersion", "1.0.0"
+            VALUE "OriginalFilename", "Colibri.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0C0A, 1200
+    END
+END

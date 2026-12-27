@@ -1,0 +1,6 @@
+build/
+smoke/
+*.mp4
+*.ini
+*.tmp
+.vs/
