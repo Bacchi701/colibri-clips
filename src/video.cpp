@@ -39,6 +39,10 @@ namespace {
 constexpr int64_t kKeyInterval = 2 * kSecond;
 constexpr int64_t kIdleInterval = kSecond;  // imagen quieta: 1 fotograma por segundo
 constexpr int kPool = 8;
+// Tope de calidad (QP de H.264; menos es mejor). Con la pantalla tranquila el
+// codificador gastaría todo el bitrate en afinar una imagen que ya se ve
+// perfecta, y el búfer ocuparía varias veces más.
+constexpr UINT kBestQp = 22;
 
 // Espera con temporizador de alta resolución, sin subir la frecuencia del reloj
 // de todo el sistema (timeBeginPeriod afecta al consumo de los demás programas).
@@ -71,7 +75,7 @@ public:
     ~Encoder() { close(); }
 
     HRESULT open(bool hardware, IMFDXGIDeviceManager* manager, LUID adapter, Ring* ring, UINT w, UINT h,
-                 UINT fps, UINT bitrate) {
+                 UINT fps, UINT bitrate, UINT best_qp) {
         ring_ = ring;
         w_ = w;
         h_ = h;
@@ -91,7 +95,7 @@ public:
             if (FAILED(hr)) {
                 activate_ = list[i];
                 hr = list[i]->ActivateObject(IID_PPV_ARGS(&mft_));
-                if (SUCCEEDED(hr)) hr = configure(hardware ? manager : nullptr, fps, bitrate);
+                if (SUCCEEDED(hr)) hr = configure(hardware ? manager : nullptr, fps, bitrate, best_qp);
                 if (FAILED(hr)) close();
             }
             list[i]->Release();
@@ -191,7 +195,7 @@ private:
         return t->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
     }
 
-    HRESULT configure(IMFDXGIDeviceManager* manager, UINT fps, UINT bitrate) {
+    HRESULT configure(IMFDXGIDeviceManager* manager, UINT fps, UINT bitrate, UINT best_qp) {
         ComPtr<IMFAttributes> attrs;
         UINT32 async = FALSE;
         if (SUCCEEDED(mft_->GetAttributes(&attrs)) && attrs) attrs->GetUINT32(MF_TRANSFORM_ASYNC, &async);
@@ -204,6 +208,7 @@ private:
         set(CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_PeakConstrainedVBR);
         set(CODECAPI_AVEncCommonMeanBitRate, bitrate);
         set(CODECAPI_AVEncCommonMaxBitRate, bitrate + bitrate / 2);
+        if (best_qp) set(CODECAPI_AVEncVideoMinQP, best_qp);
         set(CODECAPI_AVEncMPVGOPSize, fps * 2);
         set(CODECAPI_AVEncMPVDefaultBPictureCount, 0);
         if (!set_bool(CODECAPI_AVLowLatencyMode, true)) set(CODECAPI_AVLowLatencyMode, 1);
@@ -687,8 +692,9 @@ HRESULT session(Context& c, bool& running) {
         double k = std::min({1.0, (double)limit / std::min(dw, dh), 4096.0 / std::max(dw, dh)});
         w = (UINT)(dw * k + 0.5) & ~1u;
         h = (UINT)(dh * k + 0.5) & ~1u;
+        // Quien fija los Mbps a mano manda: sin tope de calidad.
         UINT bitrate = c.mbps ? (UINT)c.mbps * 1000000 : (UINT)(0.13 * w * h * fps);
-        hr = enc.open(hardware, manager.Get(), ad.AdapterLuid, c.ring, w, h, fps, bitrate);
+        hr = enc.open(hardware, manager.Get(), ad.AdapterLuid, c.ring, w, h, fps, bitrate, c.mbps ? 0 : kBestQp);
     }
     TRY(hr);
 
