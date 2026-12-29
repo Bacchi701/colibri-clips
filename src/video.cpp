@@ -207,11 +207,13 @@ private:
         if (manager) TRY(mft_->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, (ULONG_PTR)manager));
         if (FAILED(mft_->GetStreamIDs(1, &in_id_, 1, &out_id_))) in_id_ = out_id_ = 0;
 
-        // Bitrate variable: una imagen quieta apenas ocupa espacio.
+        // Bitrate variable: una imagen quieta apenas ocupa espacio. El máximo es
+        // igual que la media porque esta se cumple a muy largo plazo: tras horas
+        // de escritorio tranquilo, un juego entero se grabaría al máximo.
         mft_.As(&api_);
         set(CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_PeakConstrainedVBR);
         set(CODECAPI_AVEncCommonMeanBitRate, bitrate);
-        set(CODECAPI_AVEncCommonMaxBitRate, bitrate + bitrate / 2);
+        set(CODECAPI_AVEncCommonMaxBitRate, bitrate);
         if (best_qp) set(CODECAPI_AVEncVideoMinQP, best_qp);
         set(CODECAPI_AVEncMPVGOPSize, fps * 2);
         set(CODECAPI_AVEncMPVDefaultBPictureCount, 0);

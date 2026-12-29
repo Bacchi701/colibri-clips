@@ -56,7 +56,7 @@ En `%LOCALAPPDATA%\Colibri\colibri.ini`, con el programa cerrado:
 |---|---|---|
 | `AlturaMaxima` | 1080 | Resolución máxima del clip (480 a 2160) |
 | `FPS` | 60 | Fotogramas por segundo (15 a 120) |
-| `Mbps` | 0 | Datos por segundo; 0 usa los justos (16 como mucho de media a 1080p60). Con un valor fijo los gasta siempre |
+| `Mbps` | 0 | Datos por segundo; 0 usa los justos (16 como mucho a 1080p60). Con un valor fijo los gasta siempre |
 
 ## Compilar
 
