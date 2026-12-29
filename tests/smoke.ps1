@@ -1,4 +1,4 @@
-﻿# Abre Colibrí, deja que grabe, pulsa la tecla y comprueba que aparece el clip.
+﻿# Abre Colibrí con el micrófono activado, deja que grabe, pulsa la tecla y comprueba que aparece el clip.
 # Con -SinGpu (servidores de CI, sin tarjeta gráfica) solo comprueba que no se cierra.
 param([string]$Exe, [int]$Seconds = 10, [switch]$SinGpu)
 $ErrorActionPreference = 'Stop'
@@ -7,7 +7,7 @@ Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] publi
 
 $data = Join-Path $env:LOCALAPPDATA 'Colibri'
 New-Item -ItemType Directory -Force $data | Out-Null
-"[Colibri]`r`nSegundos=$Seconds`r`n" | Set-Content -Encoding Unicode (Join-Path $data 'colibri.ini')
+"[Colibri]`r`nSegundos=$Seconds`r`nMicrofono=1`r`n" | Set-Content -Encoding Unicode (Join-Path $data 'colibri.ini')
 $clips = Join-Path ([Environment]::GetFolderPath('MyVideos')) 'clips Colibri'
 
 $p = Start-Process -PassThru (Resolve-Path $Exe)

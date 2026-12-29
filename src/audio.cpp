@@ -1,7 +1,9 @@
-// Audio del sistema (lo que suena por los altavoces) en AAC.
+// Sonido del equipo (lo que suena por los altavoces) y, si se pide, del micrófono,
+// mezclados en una sola pista AAC.
 //
 // Se despierta 4 veces por segundo y procesa todo lo acumulado de una vez.
 #include "app.h"
+#include "mixer.h"
 
 #include <mfapi.h>
 #include <mferror.h>
@@ -22,12 +24,9 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-constexpr int kRate = 48000;
 constexpr int kFrame = 4;  // estéreo, 16 bits
 constexpr DWORD kPoll = 250;
-constexpr int64_t kLag = 300 * 10000;     // margen antes de dar un hueco por silencio
-constexpr int64_t kDrift = 30 * 10000;    // desfase tolerado entre el reloj del audio y el del sistema
-constexpr int kEncoderDelay = 1024;       // muestras que el codificador añade al principio
+constexpr int kEncoderDelay = 1024;  // muestras que el codificador añade al principio
 const GUID kAacEncoder = {0x93AF0C51, 0x2275, 0x45d2, {0xA3, 0x5B, 0xF2, 0xBA, 0x21, 0xCA, 0xED, 0x00}};
 
 int64_t to_time(int64_t frames) { return frames * kSecond / kRate; }
@@ -55,11 +54,9 @@ public:
     }
 
     // Instante al que corresponde la próxima muestra que se entregue.
-    int64_t position() const { return anchor_ + to_time(fed_); }
     void set_position(int64_t t) { anchor_ = t - to_time(fed_); }
 
-    // data == nullptr: silencio.
-    HRESULT feed(const BYTE* data, int64_t frames) {
+    HRESULT feed(const int16_t* pcm, int64_t frames) {
         while (frames > 0) {
             DWORD n = (DWORD)std::min<int64_t>(frames, kRate / 4), size = n * kFrame;
             ComPtr<IMFSample> s;
@@ -68,8 +65,7 @@ public:
             TRY(MFCreateMemoryBuffer(size, &b));
             BYTE* p = nullptr;
             TRY(b->Lock(&p, nullptr, nullptr));
-            if (data) memcpy(p, data, size);
-            else memset(p, 0, size);
+            memcpy(p, pcm, size);
             b->Unlock();
             b->SetCurrentLength(size);
             TRY(s->AddBuffer(b.Get()));
@@ -78,7 +74,7 @@ public:
             TRY(mft_->ProcessInput(0, s.Get(), 0));
             fed_ += n;
             frames -= n;
-            if (data) data += size;
+            pcm += n * 2;
             TRY(drain());
         }
         return S_OK;
@@ -120,10 +116,12 @@ private:
     int64_t anchor_ = 0, fed_ = 0, packets_ = 0;
 };
 
-// Avisa cuando se cambia de altavoces o auriculares.
+// Avisa cuando se cambia de altavoces, de auriculares o de micrófono.
 class DeviceWatcher : public IMMNotificationClient {
 public:
-    explicit DeviceWatcher(HANDLE changed) : changed_(changed) {}
+    explicit DeviceWatcher(HANDLE wake) : wake_(wake) {}
+    LONG changed() { return InterlockedExchange(&changed_, 0); }  // un bit por EDataFlow
+
     ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
     ULONG STDMETHODCALLTYPE Release() override { return 1; }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override {
@@ -135,7 +133,10 @@ public:
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR) override {
-        if (flow == eRender && role == eConsole) SetEvent(changed_);
+        if (role == eConsole) {
+            InterlockedOr(&changed_, 1 << flow);
+            SetEvent(wake_);
+        }
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override { return S_OK; }
@@ -144,23 +145,46 @@ public:
     HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override { return S_OK; }
 
 private:
-    HANDLE changed_;
+    HANDLE wake_;
+    volatile LONG changed_ = 0;
 };
 
-struct Loopback {
+// Lo que suena por los altavoces (eRender) o lo que oye el micrófono (eCapture).
+// Usa el dispositivo predeterminado de Windows.
+struct Capture {
+    const EDataFlow flow;
     ComPtr<IAudioClient> client;
     ComPtr<IAudioCaptureClient> capture;
+    int64_t retry = 0;
+    int64_t since = 0;  // micrófono: cuándo empezó lo que falta por leer
+
+    explicit Capture(EDataFlow f) : flow(f) {}
+
+    // Devuelve S_FALSE si no había nada que abrir.
+    HRESULT update(IMMDeviceEnumerator* devices, bool wanted, LONG changed) {
+        if (!wanted || (changed >> flow & 1)) {
+            close();
+            retry = 0;
+        }
+        if (!wanted || client || now100() < retry) return S_FALSE;
+        HRESULT hr = open(devices);
+        since = now100();
+        retry = since + 5 * kSecond;
+        return hr;
+    }
 
     HRESULT open(IMMDeviceEnumerator* devices) {
         ComPtr<IMMDevice> dev;
         ComPtr<IAudioClient> cl;
         ComPtr<IAudioCaptureClient> cap;
-        TRY(devices->GetDefaultAudioEndpoint(eRender, eConsole, &dev));
+        TRY(devices->GetDefaultAudioEndpoint(flow, eConsole, &dev));
         TRY(dev->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER, nullptr, (void**)cl.GetAddressOf()));
-        // Windows se encarga de convertir cualquier formato a 48 kHz estéreo.
-        WAVEFORMATEX f = {WAVE_FORMAT_PCM, 2, kRate, kRate * kFrame, kFrame, 16, 0};
+        // Windows se encarga de convertir cualquier formato a 48 kHz. La voz, en mono,
+        // para que se oiga centrada aunque el micrófono solo use un canal.
+        const WORD channels = flow == eRender ? 2 : 1, frame = channels * 2;
+        WAVEFORMATEX f = {WAVE_FORMAT_PCM, channels, kRate, (DWORD)kRate * frame, frame, 16, 0};
         TRY(cl->Initialize(AUDCLNT_SHAREMODE_SHARED,
-                           AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
+                           (flow == eRender ? AUDCLNT_STREAMFLAGS_LOOPBACK : 0) | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
                                AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
                            kSecond, 0, &f, nullptr));
         TRY(cl->GetService(IID_PPV_ARGS(&cap)));
@@ -175,72 +199,83 @@ struct Loopback {
         client.Reset();
     }
 
-    HRESULT read(AacEncoder& enc) {
-        for (;;) {
+    // Pasa a la mezcla todo lo que haya llegado. `start`: instante en que empieza la mezcla.
+    void read(Mixer& mix, int64_t start, int volume = 100) {
+        const Mixer::Source source = flow == eRender ? Mixer::kSystem : Mixer::kMic;
+        while (client) {
             BYTE* data = nullptr;
             UINT32 n = 0;
             DWORD flags = 0;
             UINT64 qpc = 0;
             HRESULT hr = capture->GetBuffer(&data, &n, &flags, nullptr, &qpc);
-            if (hr == AUDCLNT_S_BUFFER_EMPTY) return S_OK;
-            TRY(hr);
-            int64_t gap = flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR ? 0 : (int64_t)qpc - enc.position();
-            UINT32 skip = 0;
-            if (gap > kDrift) enc.feed(nullptr, to_frames(gap));
-            else if (gap < -kDrift) skip = (UINT32)std::min<int64_t>(n, to_frames(-gap));
-            hr = enc.feed(flags & AUDCLNT_BUFFERFLAGS_SILENT ? nullptr : data + skip * kFrame, n - skip);
+            if (hr == AUDCLNT_S_BUFFER_EMPTY) {
+                since = now100();
+                return;
+            }
+            if (FAILED(hr)) return close();
+            int64_t at = mix.next(source);
+            if (flow == eCapture) {  // hay micrófonos que dan mal la hora: vale la de llegada
+                at = to_frames(since - start);
+                since += to_time(n);
+            } else if (!(flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR)) {
+                at = to_frames((int64_t)qpc - start);
+            }
+            mix.add(source, at, flags & AUDCLNT_BUFFERFLAGS_SILENT ? nullptr : (const int16_t*)data, n, volume);
             capture->ReleaseBuffer(n);
-            TRY(hr);
         }
     }
 };
 
-HRESULT run(Ring* ring, HANDLE changed) {
+HRESULT run(Context& c) {
     ComPtr<IMMDeviceEnumerator> devices;
     TRY(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&devices)));
     AacEncoder enc;
-    TRY(enc.open(ring));
-    DeviceWatcher watcher(changed);
+    TRY(enc.open(c.ring));
+    DeviceWatcher watcher(c.audio);
     devices->RegisterEndpointNotificationCallback(&watcher);
 
-    Loopback loop;
-    int64_t last = now100(), retry = 0;
-    enc.set_position(last);
+    static Mixer mix;  // es grande para la pila
+    Capture system(eRender), mic(eCapture);
+    int64_t start = now100(), last = start;
+    mix.reset();
+    enc.set_position(start);
     HRESULT hr = S_OK;
+    auto encode = [&](const int16_t* pcm, int64_t n) {
+        if (SUCCEEDED(hr)) hr = enc.feed(pcm, n);
+    };
     while (SUCCEEDED(hr)) {
-        bool other = WaitForSingleObject(changed, kPoll) == WAIT_OBJECT_0;
-        int64_t now = now100();
-        if (now - last > 3 * kSecond) {  // el equipo estuvo suspendido
-            ring->clear();
-            enc.set_position(now);
+        WaitForSingleObject(c.audio, kPoll);
+        if (now100() - last > 3 * kSecond) {  // el equipo estuvo suspendido
+            c.ring->clear();
+            start = now100();
+            mix.reset();
+            enc.set_position(start);
         }
-        last = now;
-        if (other) {
-            loop.close();
-            retry = 0;
-        }
-        if (!loop.client && now >= retry) {
-            loop.open(devices.Get());
-            retry = now + 5 * kSecond;
-        }
-        if (loop.client && FAILED(loop.read(enc))) loop.close();
-        // Si no suena nada, Windows no entrega datos: se rellena con silencio.
-        int64_t gap = now - kLag - enc.position();
-        if (gap > 0) hr = enc.feed(nullptr, to_frames(gap));
+        LONG changed = watcher.changed();
+        system.update(devices.Get(), true, changed);
+        HRESULT opened = mic.update(devices.Get(), c.mic != 0, changed);
+        if (opened != S_FALSE) PostMessageW(c.window, WM_APP_MIC, 0, opened);
+
+        // Tras un atasco, Windows entrega de golpe hasta un segundo: que quepa.
+        mix.take(to_frames(now100() - start) - kRate * 11 / 10, encode);
+        system.read(mix, start);
+        mic.read(mix, start, c.mic_volume);
+        mix.take(mix.ready(to_frames(now100() - start), mic.client != nullptr), encode);
+        last = now100();
     }
-    loop.close();
+    system.close();
+    mic.close();
     devices->UnregisterEndpointNotificationCallback(&watcher);
     return hr;
 }
 
 }  // namespace
 
-DWORD WINAPI audio_thread(void* ring) {
+DWORD WINAPI audio_thread(void* context) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     MFStartup(MF_VERSION, MFSTARTUP_LITE);
-    HANDLE changed = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     for (;;) {
-        run((Ring*)ring, changed);
+        run(*(Context*)context);
         Sleep(5000);
     }
 }

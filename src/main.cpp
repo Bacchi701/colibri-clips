@@ -15,15 +15,20 @@ constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Ru
 constexpr UINT WM_APP_TRAY = WM_APP + 2, WM_APP_SAVED = WM_APP + 3, WM_APP_AGAIN = WM_APP + 4;
 constexpr UINT_PTR kSaveTimer = 1, kTrimTimer = 2;
 // Tras pulsar la tecla se espera un instante a que llegue el último audio.
-constexpr UINT kSaveDelay = 400;
+constexpr UINT kSaveDelay = 600;
 constexpr int64_t kMargin = 2 * kSecond;  // lo que puede retrasarse la foto del búfer
 constexpr UINT kTrimDelay = 10000;
+// Al encender el equipo o al despertarlo, el micrófono tarda en aparecer: solo se
+// avisa si no se puede abrir varias veces seguidas (se prueba cada 5 s).
+constexpr int kMicTries = 3;
+// GUID_CONSOLE_DISPLAY_STATE: la pantalla se enciende o se apaga.
+const GUID kDisplayState = {0x6fe69556, 0x704a, 0x47a0, {0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47}};
 
 const int kDurations[] = {10, 15, 30, 45, 60, 120, 300};
 const wchar_t* const kDurationNames[] = {L"10 segundos", L"15 segundos", L"30 segundos", L"45 segundos",
                                          L"1 minuto",    L"2 minutos",   L"5 minutos"};
 
-enum : UINT { kCmdDuration = 100, kCmdMonitor = 200, kCmdKey = 300, kCmdFolder, kCmdAutostart, kCmdExit };
+enum : UINT { kCmdDuration = 100, kCmdMonitor = 200, kCmdKey = 300, kCmdMic, kCmdFolder, kCmdAutostart, kCmdExit };
 
 // ------------------------------------------------------------------- Archivo
 
@@ -48,6 +53,8 @@ int g_seconds = 30;
 UINT g_mods, g_vk = VK_F8;
 bool g_hotkey_ok;
 WPARAM g_status = kRecording;
+bool g_mic, g_display = true;
+int g_mic_fails;  // intentos seguidos sin poder abrir el micrófono
 
 HANDLE g_saver;
 Clip* g_waiting;    // siguiente clip, si se pide otro mientras se guarda uno
@@ -93,6 +100,8 @@ bool load_settings() {
     g_ctx.max_height = std::clamp(read_int(L"AlturaMaxima", 1080), 480, 2160);
     g_ctx.fps = std::clamp(read_int(L"FPS", 60), 15, 120);
     g_ctx.mbps = std::clamp(read_int(L"Mbps", 0), 0, 60);
+    g_mic = read_int(L"Microfono", 0) != 0;
+    g_ctx.mic_volume = std::clamp(read_int(L"VolumenMicrofono", 100), 0, 1000);
     return true;
 }
 
@@ -307,6 +316,13 @@ void trim() {
         if (r.State == MEM_COMMIT && r.RegionSize != kChunk) VirtualUnlock(r.BaseAddress, r.RegionSize);
 }
 
+// Con la pantalla apagada se suelta el micrófono: si no, el equipo no podría
+// suspenderse solo.
+void apply_mic() {
+    g_ctx.mic = g_mic && g_display;
+    SetEvent(g_ctx.audio);
+}
+
 void start_video() {
     ResetEvent(g_video_stop);
     g_video = CreateThread(nullptr, 0, video_thread, &g_ctx, 0, nullptr);
@@ -444,6 +460,7 @@ void show_menu() {
         }
         AppendMenuW(menu, MF_POPUP, (UINT_PTR)sm, L"Pantalla");
     }
+    AppendMenuW(menu, g_mic ? MF_CHECKED : 0, kCmdMic, L"Grabar mi micrófono");
     AppendMenuW(menu, 0, kCmdFolder, L"Abrir carpeta de clips");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, autostart() ? MF_CHECKED : 0, kCmdAutostart, L"Iniciar con Windows");
@@ -467,6 +484,11 @@ void show_menu() {
         start_video();
     } else if (cmd == kCmdKey) {
         ask_key();
+    } else if (cmd == kCmdMic) {
+        g_mic = !g_mic;
+        g_mic_fails = kMicTries - 1;  // recién marcado, se avisa al primer fallo
+        write_int(L"Microfono", g_mic);
+        apply_mic();
     } else if (cmd == kCmdFolder) {
         CreateDirectoryW(g_folder, nullptr);
         ShellExecuteW(nullptr, L"open", g_folder, nullptr, nullptr, SW_SHOWNORMAL);
@@ -503,6 +525,13 @@ void on_status(WPARAM status, LPARAM error) {
     }
 }
 
+void on_mic(HRESULT hr) {
+    g_mic_fails = FAILED(hr) ? g_mic_fails + 1 : 0;
+    if (g_mic_fails == kMicTries)
+        notify(L"No se puede grabar el micrófono. Comprueba que esté conectado y que Windows permita usarlo, en "
+               L"Configuración > Privacidad y seguridad > Micrófono.", NIIF_WARNING);
+}
+
 LRESULT CALLBACK window_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_HOTKEY:
@@ -535,6 +564,18 @@ LRESULT CALLBACK window_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_STATUS:
         on_status(wp, lp);
         return 0;
+    case WM_APP_MIC:
+        on_mic((HRESULT)lp);
+        return 0;
+    case WM_POWERBROADCAST:
+        if (wp == PBT_POWERSETTINGCHANGE) {
+            const POWERBROADCAST_SETTING& s = *(const POWERBROADCAST_SETTING*)lp;
+            if (IsEqualGUID(s.PowerSetting, kDisplayState)) {
+                g_display = s.Data[0] != 0;
+                apply_mic();
+            }
+        }
+        return TRUE;
     case WM_APP_TRAY:
         if (LOWORD(lp) == WM_RBUTTONUP || LOWORD(lp) == WM_LBUTTONUP) show_menu();
         return 0;
@@ -598,6 +639,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     g_ctx.ring = &g_ring;
     g_ctx.window = g_window;
     g_ctx.stop = g_video_stop;
+    g_ctx.audio = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    apply_mic();
+    RegisterPowerSettingNotification(g_window, &kDisplayState, DEVICE_NOTIFY_WINDOW_HANDLE);
 
     register_key();
     update_tray(NIM_ADD);
@@ -607,7 +651,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
     apply_duration();
     start_video();
-    CloseHandle(CreateThread(nullptr, 0, audio_thread, &g_ring, 0, nullptr));
+    CloseHandle(CreateThread(nullptr, 0, audio_thread, &g_ctx, 0, nullptr));
 
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) DispatchMessageW(&m);

@@ -1,6 +1,7 @@
 // Prueba del búfer y del MP4 fuera de Windows, con vídeo y audio reales.
 // uso: core_test entrada.h264 entrada.aac salida.mp4 segundos
 #include "../src/h264.h"
+#include "../src/mixer.h"
 #include "../src/mp4.h"
 #include <assert.h>
 #include <stdio.h>
@@ -172,8 +173,172 @@ static void respeta_el_tope(const Media& m) {
     assert(ring.memory() <= 42 * kChunk + 200000);
 }
 
+// ------------------------------------------------- Mezcla de sonido y micrófono
+
+using Pcm = std::vector<int16_t>;
+
+static Pcm stereo(int64_t n, int l, int r) {
+    Pcm v;
+    for (int64_t i = 0; i < n; i++) v.push_back((int16_t)l), v.push_back((int16_t)r);
+    return v;
+}
+static Pcm take(Mixer& m, int64_t until) {
+    Pcm out;
+    m.take(until, [&](const int16_t* p, int64_t n) { out.insert(out.end(), p, p + n * 2); });
+    return out;
+}
+static bool is(const Pcm& v, int64_t from, int64_t to, int l, int r) {
+    if ((int64_t)v.size() < to * 2) return false;
+    for (int64_t i = from; i < to; i++)
+        if (v[(size_t)i * 2] != l || v[(size_t)i * 2 + 1] != r) return false;
+    return true;
+}
+
+// La voz, en mono, se oye en los dos lados y no tapa lo que suena.
+static void mezcla_la_voz() {
+    Mixer m;
+    m.add(Mixer::kSystem, 0, stereo(1000, 1000, -1000).data(), 1000);
+    m.add(Mixer::kMic, 0, Pcm(1000, 500).data(), 1000);
+    assert(is(take(m, 1000), 0, 1000, 1500, -500));
+
+    // Si las dos suenan fuerte, se queda en el máximo en vez de dar la vuelta.
+    m.add(Mixer::kSystem, 1000, stereo(10, 30000, -30000).data(), 10);
+    m.add(Mixer::kMic, 1000, Pcm(5, 9000).data(), 5);
+    m.add(Mixer::kMic, 1005, Pcm(5, -9000).data(), 5);
+    Pcm v = take(m, 1010);
+    assert(is(v, 0, 5, 32767, -21000) && is(v, 5, 10, 21000, -32768));
+
+    m.add(Mixer::kMic, 1010, Pcm(10, 1000).data(), 10, 150);
+    assert(is(take(m, 1020), 0, 10, 1500, 1500));
+}
+
+// Donde una fuente calla, sigue la otra; si callan las dos, silencio.
+static void rellena_con_silencio() {
+    Mixer m;
+    m.add(Mixer::kMic, 0, Pcm(20000, 7).data(), 20000);
+    m.add(Mixer::kSystem, 5000, stereo(1000, 100, 200).data(), 1000);
+    m.add(Mixer::kSystem, 6000, nullptr, 1000);  // Windows avisa así de un tramo en silencio
+    Pcm v = take(m, 30000);
+    assert(is(v, 0, 5000, 7, 7) && is(v, 5000, 6000, 107, 207) && is(v, 6000, 20000, 7, 7));
+    assert(is(v, 20000, 30000, 0, 0) && v.size() == 60000);
+    // Un silencio más largo que el búfer, y nada de lo anterior vuelve a sonar.
+    assert(is(take(m, 30000 + 3 * Mixer::kSize), 0, 3 * Mixer::kSize, 0, 0));
+}
+
+// Los relojes de las tarjetas de sonido no van exactamente igual que el del equipo.
+static void tolera_relojes_distintos() {
+    Mixer m;
+    Pcm out, d = stereo(480, 9, 9);
+    // Este va un 1 % lento: la hora se adelanta 5 fotogramas en cada paquete.
+    for (int i = 0; i < 1000; i++) {
+        m.add(Mixer::kSystem, i * 485, d.data(), 480);
+        Pcm v = take(m, m.next(Mixer::kSystem));
+        out.insert(out.end(), v.begin(), v.end());
+    }
+    int cuts = 0;
+    int64_t silent = 0, frames = (int64_t)out.size() / 2;
+    for (int64_t i = 1; i < frames; i++) {
+        bool now = !out[(size_t)i * 2], before = !out[(size_t)i * 2 - 2];
+        cuts += now && !before;
+        silent += now;
+    }
+    // Pocos cortes de 30 ms en vez de uno en cada paquete, y sin acumular retraso.
+    assert(cuts == 3 && silent > 3 * 1440 && silent < 3 * 1500);
+    assert(frames > 999 * 485 - 1440);
+
+    // Uno rápido: se recorta lo que sobra, sin sumar el sonido dos veces.
+    Mixer f;
+    out.clear();
+    for (int i = 0; i < 1000; i++) {
+        f.add(Mixer::kSystem, i * 475, d.data(), 480);
+        Pcm v = take(f, f.next(Mixer::kSystem));
+        out.insert(out.end(), v.begin(), v.end());
+    }
+    frames = (int64_t)out.size() / 2;
+    assert(is(out, 0, frames, 9, 9) && frames < 1000 * 475 + 1500);
+
+    // El micrófono se coloca según cuándo llega: 50 ms antes o después no cortan la voz.
+    Mixer v;
+    for (int i = 0; i < 100; i++) v.add(Mixer::kMic, i * 480 + (i % 3 - 1) * 2400, Pcm(480, 4).data(), 480);
+    assert(v.next(Mixer::kMic) == 48000 && is(take(v, 48000), 0, 48000, 4, 4));
+}
+
+// Lo que ya se entregó no cambia, y un atasco no escribe fuera del búfer.
+static void aguanta_los_atascos() {
+    Mixer m;
+    take(m, 10000);
+    m.add(Mixer::kMic, 5000, Pcm(4000, 50).data(), 4000);  // entero tarde
+    assert(m.next(Mixer::kMic) == 10000);
+    m.add(Mixer::kMic, 7000, Pcm(4000, 60).data(), 4000);  // solo sirve el final
+    Pcm v = take(m, 12000);
+    assert(is(v, 0, 1000, 60, 60) && is(v, 1000, 2000, 0, 0));
+
+    Pcm big = stereo(3 * Mixer::kSize, 5, 5);
+    m.add(Mixer::kSystem, 12000, big.data(), 3 * Mixer::kSize);
+    m.add(Mixer::kSystem, 12000 + 9 * Mixer::kSize, big.data(), 100);
+    m.add(Mixer::kSystem, -9 * Mixer::kSize, big.data(), 100);
+    v = take(m, 12000 + 2 * Mixer::kSize);
+    assert(is(v, 0, Mixer::kSize, 5, 5) && is(v, Mixer::kSize, 2 * Mixer::kSize, 0, 0));
+
+    m.add(Mixer::kSystem, 12000 + 2 * Mixer::kSize, big.data(), 100);  // queda sin entregar
+    m.reset();
+    m.add(Mixer::kMic, 0, Pcm(10, 3).data(), 10);
+    assert(m.next(Mixer::kSystem) == 0 && is(take(m, 20), 0, 10, 3, 3));
+}
+
+// Se entrega en cuanto han llegado las dos fuentes, sin esperar siempre a una que calla.
+static void entrega_a_tiempo() {
+    const int64_t lag = kRate * 3 / 10;
+    Mixer m;
+    take(m, 100000);
+    m.add(Mixer::kSystem, 100000, nullptr, 11000);
+    assert(m.ready(111500, false) == 111000);
+    assert(m.ready(111500, true) == 111500 - lag);  // el micrófono aún no ha dado nada
+    m.add(Mixer::kMic, 100000, nullptr, 10500);
+    assert(m.ready(111500, true) == 110500);
+    assert(m.ready(200000, true) == 200000 - lag && m.ready(200000, false) == 200000 - lag);
+}
+
+// Con paquetes y entregas de cualquier tamaño sale lo mismo que sumando a mano.
+static void coincide_con_la_suma() {
+    srand(7);
+    Mixer m;
+    const int64_t total = 40 * Mixer::kSize;
+    Pcm want((size_t)total * 2), got;
+    int64_t pos[2] = {}, now = 0;
+    while (now < total - Mixer::kSize) {
+        now += rand() % 20000;
+        for (int s = 0; s < 2; s++) {
+            while (pos[s] < now) {
+                int64_t n = 1 + rand() % 960;
+                if (rand() % 50 == 0) pos[s] += 3000 + rand() % 9000;  // deja de sonar un rato
+                int channels = s == Mixer::kSystem ? 2 : 1;
+                Pcm d((size_t)(n * channels));
+                for (int16_t& x : d) x = (int16_t)(rand() % 65536 - 32768);
+                m.add((Mixer::Source)s, pos[s], d.data(), n);
+                for (int64_t i = 0; i < n; i++)
+                    for (int c = 0; c < 2; c++) {
+                        int16_t& w = want[(size_t)((pos[s] + i) * 2 + c)];
+                        w = (int16_t)std::clamp(w + d[(size_t)(i * channels + c % channels)], -32768, 32767);
+                    }
+                pos[s] += n;
+            }
+        }
+        Pcm v = take(m, std::min(pos[0], pos[1]) - rand() % 500);
+        got.insert(got.end(), v.begin(), v.end());
+    }
+    assert((int64_t)got.size() > total);
+    assert(!memcmp(got.data(), want.data(), got.size() * 2));
+}
+
 int main(int argc, char** argv) {
     assert(argc == 5);
+    mezcla_la_voz();
+    rellena_con_silencio();
+    tolera_relojes_distintos();
+    aguanta_los_atascos();
+    entrega_a_tiempo();
+    coincide_con_la_suma();
     Media m = parse(argv[1], argv[2]);
     graba_y_guarda(m, atoi(argv[4]), argv[3]);
     devuelve_la_memoria(m);

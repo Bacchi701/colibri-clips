@@ -10,7 +10,7 @@ Guarda lo que acaba de pasar en tu pantalla con una tecla. Para Windows 10 (1809
 2. Pulsa **F8** cuando pase algo que quieras guardar. Un sonido confirma que el clip está listo.
 3. El clip queda en `Vídeos\clips Colibri`, en MP4.
 
-Haz clic en el icono para cambiar la **duración** (10, 15, 30 o 45 segundos; 1, 2 o 5 minutos), la **tecla**, la pantalla que se graba si tienes varias, o que se inicie con Windows.
+Haz clic en el icono para cambiar la **duración** (10, 15, 30 o 45 segundos; 1, 2 o 5 minutos), la **tecla**, la pantalla que se graba si tienes varias, si se graba también tu **micrófono**, o que se inicie con Windows.
 
 El programa no está firmado, así que Windows puede mostrar un aviso la primera vez: «Más información» → «Ejecutar de todas formas».
 
@@ -41,9 +41,13 @@ Con clips más largos la RAM crece en proporción: en un juego con mucho movimie
 
 Colibrí no se conecta a internet. Lo que graba se queda en la RAM y solo se conserva si pulsas la tecla.
 
+El micrófono viene desactivado. Si marcas «Grabar mi micrófono», tu voz se trata igual: solo se guarda en los clips que pides. Mientras tanto Windows muestra su icono de micrófono en uso, y Colibrí lo suelta cuando se apaga la pantalla.
+
 ## Límites
 
-- Graba el sonido del equipo, no el micrófono.
+- Si grabas tu micrófono, la voz va mezclada con el sonido del equipo en una sola pista: se oye en cualquier reproductor, pero después no se pueden separar.
+- Con altavoces en vez de auriculares, el micrófono recoge también lo que suena por ellos.
+- Con auriculares Bluetooth, Windows baja la calidad de todo lo que oyes mientras se usa su micrófono.
 - El vídeo protegido (Netflix y similares) sale en negro: lo bloquea Windows.
 - Con HDR activado los colores pueden verse lavados.
 - El clip puede durar hasta 2 segundos más de lo elegido, porque empieza en un fotograma completo.
@@ -57,6 +61,7 @@ En `%LOCALAPPDATA%\Colibri\colibri.ini`, con el programa cerrado:
 | `AlturaMaxima` | 1080 | Resolución máxima del clip (480 a 2160) |
 | `FPS` | 60 | Fotogramas por segundo (15 a 120) |
 | `Mbps` | 0 | Datos por segundo; 0 usa los justos (16 como mucho a 1080p60). Con un valor fijo los gasta siempre |
+| `VolumenMicrofono` | 100 | Volumen de tu voz en la mezcla, en tanto por ciento (0 a 1000). Súbelo si el juego la tapa |
 
 ## Compilar
 
@@ -74,7 +79,8 @@ También compila desde Linux con MinGW-w64: añade `-DCMAKE_SYSTEM_NAME=Windows 
 | `src/main.cpp` | Icono, tecla, ajustes y guardado |
 | `src/video.cpp` | Captura y compresión de vídeo |
 | `src/audio.cpp` | Captura y compresión de audio |
+| `src/mixer.h` | Mezcla del micrófono con el sonido del equipo |
 | `src/ring.cpp` | Búfer con los últimos segundos |
 | `src/mp4.cpp` | Escritura del MP4 |
 
-`tests/run.sh` prueba el búfer y el MP4 en Linux. `tests/smoke.ps1` graba y guarda un clip real en Windows; en GitHub, donde no hay tarjeta gráfica, solo comprueba que el programa arranca. `tests/cierre.ps1` lo abre y lo cierra varias veces. Las tres se ejecutan en cada cambio.
+`tests/run.sh` prueba el búfer, la mezcla de sonido y el MP4 en Linux. `tests/smoke.ps1` graba y guarda un clip real en Windows; en GitHub, donde no hay tarjeta gráfica, solo comprueba que el programa arranca. `tests/cierre.ps1` lo abre y lo cierra varias veces. Las tres se ejecutan en cada cambio.
