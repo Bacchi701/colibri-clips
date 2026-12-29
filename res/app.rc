@@ -9,8 +9,8 @@ IDI_APP ICON "app.ico"
 #endif
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1,1,1,0
-PRODUCTVERSION 1,1,1,0
+FILEVERSION 1,2,0,0
+PRODUCTVERSION 1,2,0,0
 FILETYPE VFT_APP
 BEGIN
     BLOCK "StringFileInfo"
@@ -19,8 +19,8 @@ BEGIN
         BEGIN
             VALUE "FileDescription", L"Colibrí: clips de pantalla"
             VALUE "ProductName", L"Colibrí"
-            VALUE "FileVersion", "1.1.1"
-            VALUE "ProductVersion", "1.1.1"
+            VALUE "FileVersion", "1.2.0"
+            VALUE "ProductVersion", "1.2.0"
             VALUE "OriginalFilename", "Colibri.exe"
         END
     END
