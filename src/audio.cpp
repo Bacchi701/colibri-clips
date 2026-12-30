@@ -175,10 +175,19 @@ struct Capture {
 
     HRESULT open(IMMDeviceEnumerator* devices) {
         ComPtr<IMMDevice> dev;
-        ComPtr<IAudioClient> cl;
+        ComPtr<IAudioClient2> cl;
         ComPtr<IAudioCaptureClient> cap;
         TRY(devices->GetDefaultAudioEndpoint(flow, eConsole, &dev));
-        TRY(dev->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER, nullptr, (void**)cl.GetAddressOf()));
+        TRY(dev->Activate(__uuidof(IAudioClient2), CLSCTX_INPROC_SERVER, nullptr, (void**)cl.GetAddressOf()));
+        // El micrófono, sin los efectos de Windows (ruido, eco…), que gastarían CPU todo
+        // el día. Si el aparato no lo admite, se graba con ellos.
+        if (flow == eCapture) {
+            AudioClientProperties raw = {};
+            raw.cbSize = sizeof raw;
+            raw.eCategory = AudioCategory_Other;
+            raw.Options = AUDCLNT_STREAMOPTIONS_RAW;
+            cl->SetClientProperties(&raw);
+        }
         // Windows se encarga de convertir cualquier formato a 48 kHz estéreo de 16 bits.
         WAVEFORMATEX f = {WAVE_FORMAT_PCM, 2, kRate, kRate * kFrame, kFrame, 16, 0};
         TRY(cl->Initialize(AUDCLNT_SHAREMODE_SHARED,
