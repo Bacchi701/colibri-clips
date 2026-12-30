@@ -37,6 +37,8 @@ Medido en un i5-9400F con GTX 1650, grabando a 1080p60 una pantalla en movimient
 
 Los porcentajes altos de la GPU salen en el escritorio, donde la gráfica va a una fracción de su velocidad.
 
+Grabar también el micrófono suma menos de un 0,1 % de CPU.
+
 Con clips más largos la RAM crece en proporción: en un juego con mucho movimiento son unos 2 MB por segundo, así que 5 minutos ocupan unos 600 MB como mucho. Nunca usa más de la cuarta parte de la RAM del equipo.
 
 ## Privacidad
