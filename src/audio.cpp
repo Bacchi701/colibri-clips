@@ -3,6 +3,7 @@
 //
 // Se despierta 4 veces por segundo y procesa todo lo acumulado de una vez.
 #include "app.h"
+#include "gate.h"
 #include "mixer.h"
 
 #include <mfapi.h>
@@ -157,6 +158,7 @@ struct Capture {
     ComPtr<IAudioCaptureClient> capture;
     int64_t retry = 0;
     int64_t since = 0;  // micrófono: cuándo empezó lo que falta por leer
+    Gate gate;          // y su filtro de ruido
 
     explicit Capture(EDataFlow f) : flow(f) {}
 
@@ -180,7 +182,7 @@ struct Capture {
         TRY(devices->GetDefaultAudioEndpoint(flow, eConsole, &dev));
         TRY(dev->Activate(__uuidof(IAudioClient2), CLSCTX_INPROC_SERVER, nullptr, (void**)cl.GetAddressOf()));
         // El micrófono, sin los efectos de Windows (ruido, eco…), que gastarían CPU todo
-        // el día. Si el aparato no lo admite, se graba con ellos.
+        // el día: del ruido se ocupa Gate. Si el aparato no lo admite, se graba con ellos.
         if (flow == eCapture) {
             AudioClientProperties raw = {};
             raw.cbSize = sizeof raw;
@@ -207,7 +209,7 @@ struct Capture {
     }
 
     // Pasa a la mezcla todo lo que haya llegado. `start`: instante en que empieza la mezcla.
-    void read(Mixer& mix, int64_t start, int volume = 100) {
+    void read(Mixer& mix, int64_t start, float volume = 1) {
         const Mixer::Source source = flow == eRender ? Mixer::kSystem : Mixer::kMic;
         while (client) {
             BYTE* data = nullptr;
@@ -227,7 +229,17 @@ struct Capture {
             } else if (!(flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR)) {
                 at = to_frames((int64_t)qpc - start);
             }
-            mix.add(source, at, flags & AUDCLNT_BUFFERFLAGS_SILENT ? nullptr : (const int16_t*)data, n, volume);
+            const int16_t* pcm = flags & AUDCLNT_BUFFERFLAGS_SILENT ? nullptr : (const int16_t*)data;
+            if (flow == eRender || !pcm) {
+                mix.add(source, at, pcm, n);
+            } else {
+                for (int64_t i = 0; i < n; i += Gate::kBlock) {
+                    const int16_t* p = pcm + i * 2;
+                    const int64_t m = std::min(n - i, Gate::kBlock);
+                    const Ramp g = gate.next(p, m);
+                    mix.add(source, at + i, p, m, {g.from * volume, g.to * volume});
+                }
+            }
             capture->ReleaseBuffer(n);
         }
     }
@@ -266,7 +278,7 @@ HRESULT run(Context& c) {
         // Tras un atasco, Windows entrega de golpe hasta un segundo: que quepa.
         mix.take(to_frames(now100() - start) - kRate * 11 / 10, encode);
         system.read(mix, start);
-        mic.read(mix, start, c.mic_volume);
+        mic.read(mix, start, (float)c.mic_volume / 100);
         mix.take(mix.ready(to_frames(now100() - start), mic.client != nullptr), encode);
         last = now100();
     }

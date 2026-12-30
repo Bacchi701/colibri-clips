@@ -1,9 +1,11 @@
 // Prueba del búfer y del MP4 fuera de Windows, con vídeo y audio reales.
 // uso: core_test entrada.h264 entrada.aac salida.mp4 segundos
 #include "../src/h264.h"
+#include "../src/gate.h"
 #include "../src/mixer.h"
 #include "../src/mp4.h"
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string>
@@ -214,10 +216,12 @@ static void mezcla_la_voz() {
     Pcm v = take(m, 1030);
     assert(is(v, 0, 5, 32767, -21000) && is(v, 5, 10, 21000, -32768));
 
-    m.add(Mixer::kMic, 1030, stereo(10, 1000, 1000).data(), 10, 150);
-    m.add(Mixer::kMic, 1040, stereo(10, 32767, 32767).data(), 10, 1000);
-    v = take(m, 1050);
+    m.add(Mixer::kMic, 1030, stereo(10, 1000, 1000).data(), 10, {1.5f, 1.5f});
+    m.add(Mixer::kMic, 1040, stereo(10, 32767, 32767).data(), 10, {10, 10});
+    m.add(Mixer::kMic, 1050, stereo(4, 1000, 1000).data(), 4, {0, 1});  // sube poco a poco
+    v = take(m, 1054);
     assert(is(v, 0, 10, 1500, 1500) && is(v, 10, 20, 32767, 32767));
+    assert(is(v, 20, 21, 250, 250) && is(v, 21, 22, 500, 500) && is(v, 23, 24, 1000, 1000));
 }
 
 // Donde una fuente calla, sigue la otra; si callan las dos, silencio.
@@ -338,8 +342,106 @@ static void coincide_con_la_suma() {
     assert(!memcmp(got.data(), want.data(), got.size() * 2));
 }
 
+// ------------------------------------------------ Filtro de ruido del micrófono
+
+// Un micrófono con ruido de fondo y, a ratos, una voz (aquí, un tono). Niveles en dB.
+struct Mic {
+    double noise;
+    int64_t packet = 480;
+    int offset = 0;
+    Pcm in{}, out{};
+    std::vector<Ramp> ramps{};
+    Gate gate{};
+    Mixer mix{};
+
+    void sound(double secs, double voice = -200) {
+        for (int64_t left = llround(secs * kRate), n; left; left -= n) {
+            n = std::min(left, packet);
+            const size_t from = in.size();
+            for (int64_t i = 0; i < n; i++) {
+                double x = 0;
+                for (int k = 0; k < 12; k++) x += rand() / (double)RAND_MAX - .5;  // ruido blanco
+                x = x * pow(10, noise / 20) + sqrt(2) * sin((double)in.size() * .0144) * pow(10, voice / 20);
+                in.insert(in.end(), 2, (int16_t)lrint(std::clamp(x * 32768 + offset, -32768., 32767.)));
+            }
+            const int64_t at = (int64_t)from / 2;
+            ramps.push_back(gate.next(&in[from], n));
+            mix.add(Mixer::kMic, at, &in[from], n, ramps.back());
+            Pcm v = take(mix, at + n);
+            out.insert(out.end(), v.begin(), v.end());
+        }
+    }
+    static double level(const Pcm& v, double from, double to) {
+        double e = 1e-9;
+        const size_t a = (size_t)llround(from * kRate), b = (size_t)llround(to * kRate);
+        for (size_t i = a; i < b; i++) e += (double)v[i * 2] * v[i * 2];
+        return 10 * log10(e / (double)(b - a)) - 20 * log10(32768);
+    }
+    double change(double from, double to) const { return level(out, from, to) - level(in, from, to); }
+    bool same(double from, double to) const {
+        const size_t a = (size_t)llround(from * kRate) * 2, b = (size_t)llround(to * kRate) * 2;
+        return !memcmp(&in[a], &out[a], (b - a) * 2);
+    }
+};
+
+// Cuando nadie habla baja el fondo, sea como sea el micrófono, y la voz sale tal cual.
+static void calla_el_fondo() {
+    for (double noise : {-70., -60., -50., -40.}) {
+        for (int64_t packet : {480, 441, 100}) {
+            Mic m{noise, packet};
+            m.sound(8);  // lo que tarda como mucho en saber cuál es el fondo
+            m.sound(2);
+            assert(m.change(8, 10) < -25);
+            m.sound(1, noise + 25);  // habla a los 10 s
+            assert(m.change(10, 10.01) > -8);  // el principio de la palabra se oye
+            assert(m.same(10.02, 11));
+            m.sound(3);
+            assert(m.same(11, 11.35));  // y el final
+            assert(m.change(11.7, 14) < -25);
+        }
+    }
+}
+
+// Las pausas entre palabras no la cortan, ni un sonido fuerte y seguido pasa por ruido.
+static void respeta_la_voz() {
+    Mic m{-50};
+    m.sound(8);
+    for (int i = 0; i < 20; i++) m.sound(.15, -25), m.sound(.3);
+    assert(m.same(8.01, 17));
+
+    Mic loud{-60};
+    loud.sound(60, -30);
+    assert(loud.same(0, 60));
+}
+
+// Sin saltos de volumen, que sonarían como un chasquido.
+static void cambia_sin_saltos() {
+    Mic m{-50};
+    for (int i = 0; i < 4; i++) m.sound(6), m.sound(.5, -20);
+    float before = 1, lowest = 1;
+    for (const Ramp& r : m.ramps) {
+        assert(r.from == before && r.to <= 1 && r.from - r.to < .06f);
+        before = r.to;
+        lowest = std::min(lowest, before);
+    }
+    assert(lowest > 0 && lowest < .06f);
+}
+
+// Hay aparatos que en silencio no dan cero, sino siempre el mismo valor.
+static void no_se_fia_del_cero() {
+    Mic m{-65, 480, 900};
+    m.sound(10);
+    assert(m.ramps.back().to < .06f);
+    m.sound(.5, -35);
+    assert(m.same(10.02, 10.5));
+}
+
 int main(int argc, char** argv) {
     assert(argc == 5);
+    calla_el_fondo();
+    respeta_la_voz();
+    cambia_sin_saltos();
+    no_se_fia_del_cero();
     mezcla_la_voz();
     rellena_con_silencio();
     tolera_relojes_distintos();

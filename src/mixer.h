@@ -11,6 +11,10 @@
 
 constexpr int kRate = 48000;
 
+struct Ramp {  // volumen al empezar y al terminar un trozo de sonido
+    float from = 1, to = 1;
+};
+
 class Mixer {
 public:
     enum Source { kSystem, kMic };
@@ -22,8 +26,9 @@ public:
     int64_t next(Source s) const { return std::max(pos_[s], read_); }
 
     // n fotogramas en estéreo que empezaron a sonar en `at`. Con data == nullptr, silencio.
-    // La voz va por el centro: hay micrófonos que solo usan uno de los dos canales.
-    void add(Source s, int64_t at, const int16_t* data, int64_t n, int volume = 100) {
+    // La voz va por el centro, porque hay micrófonos que solo usan uno de los dos
+    // canales, y con el volumen que se pida.
+    void add(Source s, int64_t at, const int16_t* data, int64_t n, Ramp volume = {}) {
         // Los relojes no son iguales: solo se corta cuando el desfase es grande. El
         // micrófono se coloca según cuándo llega, que es menos exacto.
         const int64_t drift = kRate * (s == kSystem ? 3 : 6) / 100, follow = next(s);
@@ -36,9 +41,11 @@ public:
         if (!data) return;
         data += skip * 2;
         int16_t* out = mix_ + (at - read_) * 2;
+        const float step = (volume.to - volume.from) / (float)n;
+        float gain = volume.from;
         for (int64_t i = 0; i < n * 2; i += 2) {
             int left = data[i], right = data[i + 1];
-            if (s == kMic) left = right = (left + right) / 2 * volume / 100;
+            if (s == kMic) left = right = (int)((float)((left + right) / 2) * (gain += step));
             out[i] = (int16_t)std::clamp(out[i] + left, -32768, 32767);
             out[i + 1] = (int16_t)std::clamp(out[i + 1] + right, -32768, 32767);
         }

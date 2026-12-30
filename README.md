@@ -23,6 +23,7 @@ El programa no está firmado, así que Windows puede mostrar un aviso la primera
 - **Calidad justa.** Con la pantalla tranquila no se gastan datos en afinar una imagen que ya se ve bien, y el vídeo ocupa varias veces menos.
 - **Guardar es copiar.** El búfer ya tiene el formato del MP4, así que no se vuelve a codificar nada, y se hace con prioridad mínima de CPU y disco.
 - **Deja dormir al equipo.** Con la pantalla apagada no graba sonido, porque Windows no suspende el equipo mientras un programa lo hace.
+- **Su propio filtro de ruido.** El micrófono se graba sin los efectos de Windows, que gastan CPU todo el rato que está abierto. Colibrí solo le baja el volumen cuando nadie habla.
 - **No se inyecta en los juegos.** Usa la captura de pantalla de Windows y un atajo de teclado normal.
 
 Medido en un i5-9400F con GTX 1650, grabando a 1080p60 una pantalla en movimiento:
@@ -47,6 +48,7 @@ El micrófono viene desactivado. Si marcas «Grabar mi micrófono», tu voz se t
 ## Límites
 
 - Si grabas tu micrófono, la voz va mezclada con el sonido del equipo en una sola pista: se oye en cualquier reproductor, pero después no se pueden separar.
+- El filtro de ruido calla el fondo entre frase y frase, pero no lo quita mientras hablas.
 - Con altavoces en vez de auriculares, el micrófono recoge también lo que suena por ellos.
 - Con auriculares Bluetooth, Windows baja la calidad de todo lo que oyes mientras se usa su micrófono.
 - El vídeo protegido (Netflix y similares) sale en negro: lo bloquea Windows.
@@ -81,7 +83,8 @@ También compila desde Linux con MinGW-w64: añade `-DCMAKE_SYSTEM_NAME=Windows 
 | `src/video.cpp` | Captura y compresión de vídeo |
 | `src/audio.cpp` | Captura y compresión de audio |
 | `src/mixer.h` | Mezcla del micrófono con el sonido del equipo |
+| `src/gate.h` | Filtro de ruido del micrófono |
 | `src/ring.cpp` | Búfer con los últimos segundos |
 | `src/mp4.cpp` | Escritura del MP4 |
 
-`tests/run.sh` prueba el búfer, la mezcla de sonido y el MP4 en Linux. `tests/smoke.ps1` graba y guarda un clip real en Windows; en GitHub, donde no hay tarjeta gráfica, solo comprueba que el programa arranca. `tests/cierre.ps1` lo abre y lo cierra varias veces. Las tres se ejecutan en cada cambio.
+`tests/run.sh` prueba el búfer, la mezcla de sonido, el filtro de ruido y el MP4 en Linux. `tests/smoke.ps1` graba y guarda un clip real en Windows; en GitHub, donde no hay tarjeta gráfica, solo comprueba que el programa arranca. `tests/cierre.ps1` lo abre y lo cierra varias veces. Las tres se ejecutan en cada cambio.

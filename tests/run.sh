@@ -1,5 +1,5 @@
 #!/bin/sh
-# Prueba el núcleo (búfer, mezcla de sonido y MP4) en Linux. Necesita g++ y ffmpeg.
+# Prueba el núcleo (búfer, mezcla de sonido, filtro de ruido y MP4) en Linux. Necesita g++ y ffmpeg.
 set -e
 cd "$(dirname "$0")/.."
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
