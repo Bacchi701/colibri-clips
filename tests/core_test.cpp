@@ -194,28 +194,36 @@ static bool is(const Pcm& v, int64_t from, int64_t to, int l, int r) {
     return true;
 }
 
-// La voz, en mono, se oye en los dos lados y no tapa lo que suena.
+// La voz se oye igual en los dos lados y no tapa lo que suena.
 static void mezcla_la_voz() {
     Mixer m;
     m.add(Mixer::kSystem, 0, stereo(1000, 1000, -1000).data(), 1000);
-    m.add(Mixer::kMic, 0, Pcm(1000, 500).data(), 1000);
+    m.add(Mixer::kMic, 0, stereo(1000, 500, 500).data(), 1000);
     assert(is(take(m, 1000), 0, 1000, 1500, -500));
 
+    // Aunque el micrófono solo use uno de los dos canales, da igual cuál.
+    m.add(Mixer::kMic, 1000, stereo(10, 800, 0).data(), 10);
+    m.add(Mixer::kMic, 1010, stereo(10, 0, -800).data(), 10);
+    Pcm one = take(m, 1020);
+    assert(is(one, 0, 10, 400, 400) && is(one, 10, 20, -400, -400));
+
     // Si las dos suenan fuerte, se queda en el máximo en vez de dar la vuelta.
-    m.add(Mixer::kSystem, 1000, stereo(10, 30000, -30000).data(), 10);
-    m.add(Mixer::kMic, 1000, Pcm(5, 9000).data(), 5);
-    m.add(Mixer::kMic, 1005, Pcm(5, -9000).data(), 5);
-    Pcm v = take(m, 1010);
+    m.add(Mixer::kSystem, 1020, stereo(10, 30000, -30000).data(), 10);
+    m.add(Mixer::kMic, 1020, stereo(5, 9000, 9000).data(), 5);
+    m.add(Mixer::kMic, 1025, stereo(5, -9000, -9000).data(), 5);
+    Pcm v = take(m, 1030);
     assert(is(v, 0, 5, 32767, -21000) && is(v, 5, 10, 21000, -32768));
 
-    m.add(Mixer::kMic, 1010, Pcm(10, 1000).data(), 10, 150);
-    assert(is(take(m, 1020), 0, 10, 1500, 1500));
+    m.add(Mixer::kMic, 1030, stereo(10, 1000, 1000).data(), 10, 150);
+    m.add(Mixer::kMic, 1040, stereo(10, 32767, 32767).data(), 10, 1000);
+    v = take(m, 1050);
+    assert(is(v, 0, 10, 1500, 1500) && is(v, 10, 20, 32767, 32767));
 }
 
 // Donde una fuente calla, sigue la otra; si callan las dos, silencio.
 static void rellena_con_silencio() {
     Mixer m;
-    m.add(Mixer::kMic, 0, Pcm(20000, 7).data(), 20000);
+    m.add(Mixer::kMic, 0, stereo(20000, 7, 7).data(), 20000);
     m.add(Mixer::kSystem, 5000, stereo(1000, 100, 200).data(), 1000);
     m.add(Mixer::kSystem, 6000, nullptr, 1000);  // Windows avisa así de un tramo en silencio
     Pcm v = take(m, 30000);
@@ -259,7 +267,7 @@ static void tolera_relojes_distintos() {
 
     // El micrófono se coloca según cuándo llega: 50 ms antes o después no cortan la voz.
     Mixer v;
-    for (int i = 0; i < 100; i++) v.add(Mixer::kMic, i * 480 + (i % 3 - 1) * 2400, Pcm(480, 4).data(), 480);
+    for (int i = 0; i < 100; i++) v.add(Mixer::kMic, i * 480 + (i % 3 - 1) * 2400, stereo(480, 4, 4).data(), 480);
     assert(v.next(Mixer::kMic) == 48000 && is(take(v, 48000), 0, 48000, 4, 4));
 }
 
@@ -267,9 +275,9 @@ static void tolera_relojes_distintos() {
 static void aguanta_los_atascos() {
     Mixer m;
     take(m, 10000);
-    m.add(Mixer::kMic, 5000, Pcm(4000, 50).data(), 4000);  // entero tarde
+    m.add(Mixer::kMic, 5000, stereo(4000, 50, 50).data(), 4000);  // entero tarde
     assert(m.next(Mixer::kMic) == 10000);
-    m.add(Mixer::kMic, 7000, Pcm(4000, 60).data(), 4000);  // solo sirve el final
+    m.add(Mixer::kMic, 7000, stereo(4000, 60, 60).data(), 4000);  // solo sirve el final
     Pcm v = take(m, 12000);
     assert(is(v, 0, 1000, 60, 60) && is(v, 1000, 2000, 0, 0));
 
@@ -282,7 +290,7 @@ static void aguanta_los_atascos() {
 
     m.add(Mixer::kSystem, 12000 + 2 * Mixer::kSize, big.data(), 100);  // queda sin entregar
     m.reset();
-    m.add(Mixer::kMic, 0, Pcm(10, 3).data(), 10);
+    m.add(Mixer::kMic, 0, stereo(10, 3, 3).data(), 10);
     assert(m.next(Mixer::kSystem) == 0 && is(take(m, 20), 0, 10, 3, 3));
 }
 
@@ -312,15 +320,14 @@ static void coincide_con_la_suma() {
             while (pos[s] < now) {
                 int64_t n = 1 + rand() % 960;
                 if (rand() % 50 == 0) pos[s] += 3000 + rand() % 9000;  // deja de sonar un rato
-                int channels = s == Mixer::kSystem ? 2 : 1;
-                Pcm d((size_t)(n * channels));
+                Pcm d((size_t)(n * 2));
                 for (int16_t& x : d) x = (int16_t)(rand() % 65536 - 32768);
                 m.add((Mixer::Source)s, pos[s], d.data(), n);
-                for (int64_t i = 0; i < n; i++)
-                    for (int c = 0; c < 2; c++) {
-                        int16_t& w = want[(size_t)((pos[s] + i) * 2 + c)];
-                        w = (int16_t)std::clamp(w + d[(size_t)(i * channels + c % channels)], -32768, 32767);
-                    }
+                for (size_t i = 0; i < d.size(); i++) {
+                    int16_t& w = want[(size_t)pos[s] * 2 + i];
+                    int x = s == Mixer::kSystem ? d[i] : (d[i & ~(size_t)1] + d[i | 1]) / 2;
+                    w = (int16_t)std::clamp(w + x, -32768, 32767);
+                }
                 pos[s] += n;
             }
         }

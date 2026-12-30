@@ -179,10 +179,8 @@ struct Capture {
         ComPtr<IAudioCaptureClient> cap;
         TRY(devices->GetDefaultAudioEndpoint(flow, eConsole, &dev));
         TRY(dev->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER, nullptr, (void**)cl.GetAddressOf()));
-        // Windows se encarga de convertir cualquier formato a 48 kHz. La voz, en mono,
-        // para que se oiga centrada aunque el micrófono solo use un canal.
-        const WORD channels = flow == eRender ? 2 : 1, frame = channels * 2;
-        WAVEFORMATEX f = {WAVE_FORMAT_PCM, channels, kRate, (DWORD)kRate * frame, frame, 16, 0};
+        // Windows se encarga de convertir cualquier formato a 48 kHz estéreo de 16 bits.
+        WAVEFORMATEX f = {WAVE_FORMAT_PCM, 2, kRate, kRate * kFrame, kFrame, 16, 0};
         TRY(cl->Initialize(AUDCLNT_SHAREMODE_SHARED,
                            (flow == eRender ? AUDCLNT_STREAMFLAGS_LOOPBACK : 0) | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
                                AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
@@ -252,8 +250,8 @@ HRESULT run(Context& c) {
             enc.set_position(start);
         }
         LONG changed = watcher.changed();
-        system.update(devices.Get(), true, changed);
-        HRESULT opened = mic.update(devices.Get(), c.mic != 0, changed);
+        system.update(devices.Get(), c.sound & kSystemSound, changed);
+        HRESULT opened = mic.update(devices.Get(), c.sound & kMicSound, changed);
         if (opened != S_FALSE) PostMessageW(c.window, WM_APP_MIC, 0, opened);
 
         // Tras un atasco, Windows entrega de golpe hasta un segundo: que quepa.

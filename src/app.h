@@ -20,6 +20,8 @@ enum Status : WPARAM {
     kVideoFailed,
 };
 
+enum : LONG { kSystemSound = 1, kMicSound = 2 };
+
 struct Context {
     Ring* ring;
     HWND window;
@@ -28,9 +30,9 @@ struct Context {
     int max_height;
     int fps;
     int mbps;  // 0: automático
-    HANDLE audio;       // despierta al hilo de sonido
-    volatile LONG mic;  // grabar el micrófono
-    int mic_volume;     // en tanto por ciento
+    HANDLE audio;         // despierta al hilo de sonido
+    volatile LONG sound;  // qué sonido se graba
+    int mic_volume;       // en tanto por ciento
 };
 
 DWORD WINAPI video_thread(void* context);

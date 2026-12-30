@@ -22,6 +22,7 @@ El programa no está firmado, así que Windows puede mostrar un aviso la primera
 - **No desgasta el disco.** Mientras espera no escribe nada. Solo se guarda el clip que pides.
 - **Calidad justa.** Con la pantalla tranquila no se gastan datos en afinar una imagen que ya se ve bien, y el vídeo ocupa varias veces menos.
 - **Guardar es copiar.** El búfer ya tiene el formato del MP4, así que no se vuelve a codificar nada, y se hace con prioridad mínima de CPU y disco.
+- **Deja dormir al equipo.** Con la pantalla apagada no graba sonido, porque Windows no suspende el equipo mientras un programa lo hace.
 - **No se inyecta en los juegos.** Usa la captura de pantalla de Windows y un atajo de teclado normal.
 
 Medido en un i5-9400F con GTX 1650, grabando a 1080p60 una pantalla en movimiento:
@@ -41,7 +42,7 @@ Con clips más largos la RAM crece en proporción: en un juego con mucho movimie
 
 Colibrí no se conecta a internet. Lo que graba se queda en la RAM y solo se conserva si pulsas la tecla.
 
-El micrófono viene desactivado. Si marcas «Grabar mi micrófono», tu voz se trata igual: solo se guarda en los clips que pides. Mientras tanto Windows muestra su icono de micrófono en uso, y Colibrí lo suelta cuando se apaga la pantalla.
+El micrófono viene desactivado. Si marcas «Grabar mi micrófono», tu voz se trata igual: solo se guarda en los clips que pides. Mientras esté marcado, Windows muestra su icono de micrófono en uso.
 
 ## Límites
 

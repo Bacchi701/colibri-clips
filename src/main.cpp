@@ -316,10 +316,10 @@ void trim() {
         if (r.State == MEM_COMMIT && r.RegionSize != kChunk) VirtualUnlock(r.BaseAddress, r.RegionSize);
 }
 
-// Con la pantalla apagada se suelta el micrófono: si no, el equipo no podría
-// suspenderse solo.
-void apply_mic() {
-    g_ctx.mic = g_mic && g_display;
+// Con la pantalla apagada no se graba sonido: mientras un programa lo hace, Windows
+// no deja que el equipo se suspenda solo.
+void apply_sound() {
+    g_ctx.sound = !g_display ? 0 : g_mic ? kSystemSound | kMicSound : kSystemSound;
     SetEvent(g_ctx.audio);
 }
 
@@ -488,7 +488,7 @@ void show_menu() {
         g_mic = !g_mic;
         g_mic_fails = kMicTries - 1;  // recién marcado, se avisa al primer fallo
         write_int(L"Microfono", g_mic);
-        apply_mic();
+        apply_sound();
     } else if (cmd == kCmdFolder) {
         CreateDirectoryW(g_folder, nullptr);
         ShellExecuteW(nullptr, L"open", g_folder, nullptr, nullptr, SW_SHOWNORMAL);
@@ -572,7 +572,7 @@ LRESULT CALLBACK window_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             const POWERBROADCAST_SETTING& s = *(const POWERBROADCAST_SETTING*)lp;
             if (IsEqualGUID(s.PowerSetting, kDisplayState)) {
                 g_display = s.Data[0] != 0;
-                apply_mic();
+                apply_sound();
             }
         }
         return TRUE;
@@ -640,7 +640,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     g_ctx.window = g_window;
     g_ctx.stop = g_video_stop;
     g_ctx.audio = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    apply_mic();
+    apply_sound();
     RegisterPowerSettingNotification(g_window, &kDisplayState, DEVICE_NOTIFY_WINDOW_HANDLE);
 
     register_key();

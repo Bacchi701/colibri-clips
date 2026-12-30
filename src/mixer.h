@@ -13,7 +13,7 @@ constexpr int kRate = 48000;
 
 class Mixer {
 public:
-    enum Source { kSystem, kMic };  // estéreo y mono
+    enum Source { kSystem, kMic };
     // 1,4 s: lo que guarda Windows (1 s) y lo que se espera a una fuente que calla.
     static constexpr int64_t kSize = 65536;
     static constexpr int64_t kLag = kRate * 3 / 10;
@@ -21,24 +21,27 @@ public:
     // Dónde sigue una fuente si no se corta. Las posiciones van en fotogramas.
     int64_t next(Source s) const { return std::max(pos_[s], read_); }
 
-    // n fotogramas que empezaron a sonar en `at`. Con data == nullptr, silencio.
+    // n fotogramas en estéreo que empezaron a sonar en `at`. Con data == nullptr, silencio.
+    // La voz va por el centro: hay micrófonos que solo usan uno de los dos canales.
     void add(Source s, int64_t at, const int16_t* data, int64_t n, int volume = 100) {
-        const int channels = s == kSystem ? 2 : 1;
         // Los relojes no son iguales: solo se corta cuando el desfase es grande. El
         // micrófono se coloca según cuándo llega, que es menos exacto.
-        const int64_t drift = kRate * (s == kSystem ? 3 : 6) / 100;
-        if (at - pos_[s] <= drift && pos_[s] - at <= drift) at = pos_[s];
-        int64_t skip = std::clamp<int64_t>(next(s) - at, 0, n);
+        const int64_t drift = kRate * (s == kSystem ? 3 : 6) / 100, follow = next(s);
+        if (at - follow <= drift && follow - at <= drift) at = follow;
+        int64_t skip = std::clamp<int64_t>(follow - at, 0, n);
         at += skip;
         n = std::min(n - skip, read_ + kSize - at);
         if (n <= 0) return;
         pos_[s] = at + n;
         if (!data) return;
-        data += skip * channels;
+        data += skip * 2;
         int16_t* out = mix_ + (at - read_) * 2;
-        for (int64_t i = 0; i < n; i++, data += channels)
-            for (int c = 0; c < 2; c++, out++)
-                *out = (int16_t)std::clamp(*out + data[c % channels] * volume / 100, -32768, 32767);
+        for (int64_t i = 0; i < n * 2; i += 2) {
+            int left = data[i], right = data[i + 1];
+            if (s == kMic) left = right = (left + right) / 2 * volume / 100;
+            out[i] = (int16_t)std::clamp(out[i] + left, -32768, 32767);
+            out[i + 1] = (int16_t)std::clamp(out[i + 1] + right, -32768, 32767);
+        }
     }
 
     // Hasta dónde se puede entregar ya: lo que tienen todas las fuentes. A la que
